@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { paperFreedom } from './tape-contact.js'
+import { sheetHeight, sheetWidth, tapeY, tearLimitV } from './tape-contact.js'
 import { pullLoad, pullYield, fractureRoute, drivenBondCount, materialFace } from './tear-grid.js'
 
 export function attachTearTool({
@@ -7,9 +7,11 @@ export function attachTearTool({
   camera,
   notice,
   paper,
+  pickScrap,
   width,
   topology,
   settings,
+  navigating,
   point,
   edit,
   grip,
@@ -43,15 +45,25 @@ export function attachTearTool({
   function begin(id, x, y) {
     if (!active || !paper.visible || hands.has(id) || hands.size >= 2) return false
     aim(x, y)
-    const hit = ray.intersectObject(paper, false)[0]
+    const mounted = ray.intersectObject(paper, false)[0]
+    const loose = pickScrap(ray, mounted?.distance ?? Infinity)
+    const hit = loose?.hit || mounted
     if (!hit) return false
-    const uv = [hit.uv.x, hit.uv.y],
-      rest = new THREE.Vector3(...point(...uv))
-    const origin = notice.worldToLocal(hit.point.clone())
+    const frame = loose ? hit.object.parent : notice
+    const u = hit.uv.x,
+      v = hit.uv.y
+    if (!loose && (v - 0.5) * sheetHeight >= tapeY((u - 0.5) * sheetWidth, 0)) return false
+    // A fingertip overlapping the lip grips the exposed side of its pad.
+    const uv = [u, loose ? v : Math.min(v, tearLimitV(u) - 0.032)]
+    const rest = new THREE.Vector3(...point(...uv))
+    const origin = frame.worldToLocal(hit.point.clone())
+    const pad = rest.clone().sub(new THREE.Vector3(...point(u, v)))
     const hand = {
       id,
       uv,
-      freedom: paperFreedom(...uv),
+      frame,
+      pad,
+      scrap: loose?.scrap,
       face: materialFace(...uv),
       rest,
       origin,
@@ -82,18 +94,16 @@ export function attachTearTool({
     // same printed material point stays underneath the moving fingertip.
     plane.constant = -hand.origin.z
     if (!ray.ray.intersectPlane(plane, intersection)) return
-    notice.worldToLocal(intersection)
-    const slide = Math.hypot(intersection.x - hand.origin.x, intersection.y - hand.origin.y)
-    const lift = 0.036 + 0.42 * (1 - Math.exp(-1.55 * slide))
+    hand.frame.worldToLocal(intersection)
+    const dx = intersection.x - hand.origin.x,
+      dy = intersection.y - hand.origin.y
+    const lift = 0.28 * (1 - Math.exp(-2.8 * Math.hypot(dx, dy)))
     plane.constant = -(hand.origin.z + lift)
     if (!ray.ray.intersectPlane(plane, intersection)) return
-    hand.target.copy(notice.worldToLocal(intersection))
-    hand.target.lerp(hand.origin, 1 - hand.freedom)
-    hand.travel = [
-      (hand.target.x - hand.rest.x) * mm,
-      (hand.target.y - hand.rest.y) * mm,
-      (hand.target.z - hand.rest.z) * mm,
-    ]
+    hand.target.copy(hand.frame.worldToLocal(intersection)).add(hand.pad)
+    // The applied load comes from finger travel since pickup. The membrane
+    // independently limits visible movement to the available fiber length.
+    hand.travel = [dx * mm, dy * mm, lift * mm]
     if (!pending) pending = requestAnimationFrame(evaluate)
   }
   function flush() {
@@ -109,7 +119,7 @@ export function attachTearTool({
     const load = pullLoad(contacts.filter((g) => !g.scrap))
     const resistance = settings().tearResistance
     if (!load || load.stretch <= pullYield(resistance)) return
-    if (!route) route = fractureRoute(load, topology())
+    if (!route || route.length < 2) route = fractureRoute(load, topology())
     const bonds = drivenBondCount(load.stretch, resistance, route.length)
     if (bonds <= opened) return
     opened = bonds
@@ -134,26 +144,60 @@ export function attachTearTool({
       return
     }
     container.classList.remove('holding-paper')
-    edit(cancel ? { tears: original } : {}, cancel ? 'cancel' : 'end')
+    edit(
+      cancel && settings().tears !== original ? { tears: original } : {},
+      cancel ? 'cancel' : 'end'
+    )
     original = null
   }
   function finish(cancel = false) {
     for (const id of [...hands.keys()]) release(id, cancel)
   }
-  const on = (target, type, fn) => target.addEventListener(type, fn, { signal: events.signal })
-  on(canvas, 'pointerdown', (e) => {
-    if (e.button !== 0 || !begin(e.pointerId, e.clientX, e.clientY)) return
-    e.preventDefault()
-    canvas.setPointerCapture(e.pointerId)
-  })
+  const on = (target, type, fn, options) =>
+    target.addEventListener(type, fn, { signal: events.signal, ...options })
+  on(
+    canvas,
+    'pointerdown',
+    (e) => {
+      if (!active || navigating()) return
+      if (e.button !== 0 || e.shiftKey || !begin(e.pointerId, e.clientX, e.clientY)) {
+        if (hands.size) e.stopImmediatePropagation()
+        return
+      }
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      canvas.setPointerCapture(e.pointerId)
+    },
+    { capture: true }
+  )
+  on(
+    canvas,
+    'wheel',
+    (e) => {
+      if (hands.size) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+      }
+    },
+    { capture: true, passive: false }
+  )
   on(canvas, 'pointermove', (e) => move(e.pointerId, e.clientX, e.clientY))
   on(canvas, 'pointerup', (e) => release(e.pointerId))
   on(canvas, 'lostpointercapture', (e) => release(e.pointerId))
-  on(canvas, 'pointercancel', (e) => release(e.pointerId, true))
+  on(
+    canvas,
+    'pointercancel',
+    (e) => {
+      if (!hands.has(e.pointerId)) return
+      e.stopImmediatePropagation()
+      release(e.pointerId, true)
+    },
+    { capture: true }
+  )
   on(window, 'blur', () => finish(true))
   // Keyboard users apply the same grip constraint and tensile load.
   on(canvas, 'keydown', (e) => {
-    if (!active || e.metaKey || e.ctrlKey || e.altKey) return
+    if (!active || navigating() || e.metaKey || e.ctrlKey || e.altKey) return
     if (e.key === 'Escape' && hands.size) {
       e.preventDefault()
       e.stopPropagation()
@@ -197,7 +241,7 @@ export function attachTearTool({
       if (active)
         canvas.setAttribute(
           'aria-label',
-          'Grab the sheet and pull, or hold two spots and pull apart. With a keyboard, hold Space and pull with the arrow keys.'
+          'Pull the sheet, drag the wall to orbit, or scroll to zoom. Hold two spots to tear with your fingers. With a keyboard, hold Space and pull with the arrow keys.'
         )
     },
     dispose() {

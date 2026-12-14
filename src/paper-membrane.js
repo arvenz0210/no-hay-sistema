@@ -1,5 +1,6 @@
 import { Vector3 } from 'three'
-import { paperFreedom } from './tape-contact.js'
+import { paperFreedom, sheetHeight, tearLimitV } from './tape-contact.js'
+import { nextCorner } from './tear-grid.js'
 
 // Keep the departing mesh's fine folds while the new solver takes over.
 // Decay only the initial shape difference, so a held point can still move.
@@ -31,6 +32,15 @@ export function paperMembrane(front, backing, fuzz, rim, fiberRefs, loops, previ
   const relaxPose = relaxTearPose(initialPose)
   const count = position.count,
     indices = front.index.array
+  // Skinning can exaggerate stretch inside a coarse patch, especially beside
+  // a narrow notch. Project the printed triangles back to their fiber length.
+  const maxLength = new Float32Array(indices.length)
+  for (let h = 0; h < indices.length; h++) {
+    const a = 3 * indices[h],
+      b = 3 * indices[nextCorner(h)]
+    maxLength[h] =
+      1.035 * Math.hypot(base[b] - base[a], base[b + 1] - base[a + 1], base[b + 2] - base[a + 2])
+  }
   const parent = Int32Array.from({ length: count }, (_, i) => i)
   const cols = 25,
     rows = 18,
@@ -60,7 +70,7 @@ export function paperMembrane(front, backing, fuzz, rim, fiberRefs, loops, previ
     }
   }
   eachEdge((a, b) => {
-    if (bins[a] === bins[b]) parent[root(a)] = root(b)
+    if (bins[a] === bins[b] && (freedom[a] === 0) === (freedom[b] === 0)) parent[root(a)] = root(b)
   })
   const nodes = [],
     nodeMap = new Map(),
@@ -70,6 +80,7 @@ export function paperMembrane(front, backing, fuzz, rim, fiberRefs, loops, previ
     if (!nodeMap.has(id)) {
       nodeMap.set(id, nodes.length)
       nodes.push({
+        free: freedom[i] > 0 ? 1 : 0,
         rest: new Vector3(),
         p: new Vector3(),
         prev: new Vector3(),
@@ -98,7 +109,6 @@ export function paperMembrane(front, backing, fuzz, rim, fiberRefs, loops, previ
     n.rest.multiplyScalar(1 / n.count)
     n.u /= n.count
     n.v /= n.count
-    n.free = paperFreedom(n.u, n.v) > 0 ? 1 : 0
     if (initialPose && n.free) n.p.multiplyScalar(1 / n.count)
     else {
       n.p.copy(n.rest)
@@ -114,6 +124,32 @@ export function paperMembrane(front, backing, fuzz, rim, fiberRefs, loops, previ
       nodes[b].adjacent.add(a)
     }
   })
+  // Measure the material still connecting each patch to the tape. An opening
+  // slit lengthens that path around its tip and lets the flap swing farther.
+  const queue = nodes.filter((n) => !n.free)
+  for (const n of nodes) {
+    n.reach = n.free ? Infinity : 0
+    n.anchor = n
+    n.via = n
+  }
+  for (let i = 0; i < queue.length; i++) {
+    const n = queue[i]
+    for (const id of n.adjacent) {
+      const other = nodes[id],
+        length = n.reach + n.rest.distanceTo(other.rest)
+      if (length >= other.reach - 1e-6) continue
+      other.reach = length
+      other.anchor = n.anchor
+      other.via = n
+      queue.push(other)
+    }
+  }
+  // When a cut frees the bank directly below the tape, its new support is
+  // around the tip. The freed lip must rotate with the rest of the flap.
+  const unzipped = nodes.map(
+    (n) => n.free && n.reach > (tearLimitV(n.u) - n.v) * sheetHeight + 0.16
+  )
+  for (let i = 0; i < count; i++) if (unzipped[owner[i]]) freedom[i] = 1
   const links = [],
     linked = new Set()
   function link(a, b, k) {
@@ -125,7 +161,7 @@ export function paperMembrane(front, backing, fuzz, rim, fiberRefs, loops, previ
       mass = p.free + q.free
     if (mass) links.push([p, q, p.rest.distanceTo(q.rest), k / mass])
   }
-  nodes.forEach((n, i) => n.adjacent.forEach((j) => link(i, j, 0.84)))
+  nodes.forEach((n, i) => n.adjacent.forEach((j) => link(i, j, 0.98)))
   nodes.forEach((n, i) => {
     for (const j of n.adjacent)
       for (const k of nodes[j].adjacent) {
@@ -230,12 +266,19 @@ export function paperMembrane(front, backing, fuzz, rim, fiberRefs, loops, previ
       .filter((g) => paperFreedom(...g.uv) > 0)
       .map((g) => ({ g, i: nearest(...g.uv) }))
       .filter((h) => h.i >= 0)
+      .map(({ g, i }) => {
+        const n = nodes[owner[i]]
+        const reach = n.via.reach + g.rest.distanceTo(n.via.rest)
+        const target = g.target.clone().sub(n.anchor.rest)
+        target.clampLength(0, reach * 1.015 + 0.012).add(n.anchor.rest)
+        return { g, i, target }
+      })
     elapsed = 0
     awake = true
   }
   function solve(h) {
     const damping = Math.exp(-h * (holds.length ? 10 : 15)),
-      k = holds.length ? 8 : 145
+      k = holds.length ? 0 : 100
     for (const n of nodes) {
       if (!n.free) continue
       delta.subVectors(n.p, n.prev).multiplyScalar(damping)
@@ -243,7 +286,7 @@ export function paperMembrane(front, backing, fuzz, rim, fiberRefs, loops, previ
       n.p.add(delta)
       n.p.addScaledVector(delta.subVectors(n.rest, n.p), k * h * h)
     }
-    for (let pass = 0; pass < 6; pass++) {
+    for (let pass = 0; pass < 8; pass++) {
       for (const [a, b, length, k] of links) {
         delta.subVectors(b.p, a.p)
         const d = Math.max(1e-8, delta.length())
@@ -251,13 +294,13 @@ export function paperMembrane(front, backing, fuzz, rim, fiberRefs, loops, previ
         if (a.free) a.p.add(delta)
         if (b.free) b.p.sub(delta)
       }
-      for (const { g, i } of holds) {
-        displacement(i, delta).negate().add(g.target).sub(g.rest)
+      for (const { g, i, target } of holds) {
+        displacement(i, delta).negate().add(target).sub(g.rest)
         let mass = 0
         for (let j = starts[i]; j < starts[i + 1]; j++)
           mass += nodes[bones[j]].free * weights[j] ** 2
         if (mass < 0.04) continue
-        delta.clampLength(0, 0.35)
+        delta.clampLength(0, 0.035)
         for (let j = starts[i]; j < starts[i + 1]; j++) {
           const n = nodes[bones[j]]
           if (n.free) n.p.addScaledVector(delta, weights[j] / mass)
@@ -277,6 +320,34 @@ export function paperMembrane(front, backing, fuzz, rim, fiberRefs, loops, previ
       dest[j + 2] = Math.max(0.003, base[j + 2] + delta.z)
     }
     relaxPose?.(dest, dt)
+    if (dt > 0 && awake) {
+      for (let pass = 0; pass < 3; pass++) {
+        for (let step = 0; step < indices.length; step++) {
+          const h = pass % 2 ? indices.length - 1 - step : step
+          const i = indices[h],
+            j = indices[nextCorner(h)]
+          const a = 3 * i,
+            b = 3 * j
+          const dx = dest[b] - dest[a],
+            dy = dest[b + 1] - dest[a + 1],
+            dz = dest[b + 2] - dest[a + 2]
+          const d2 = dx * dx + dy * dy + dz * dz,
+            limit = maxLength[h]
+          if (d2 <= limit * limit) continue
+          const mass = freedom[i] + freedom[j]
+          if (!mass) continue
+          const correction = (1 - limit / Math.sqrt(d2)) / mass
+          const p = correction * freedom[i],
+            q = correction * freedom[j]
+          dest[a] += p * dx
+          dest[a + 1] += p * dy
+          dest[a + 2] += p * dz
+          dest[b] -= q * dx
+          dest[b + 1] -= q * dy
+          dest[b + 2] -= q * dz
+        }
+      }
+    }
     if (relaxPose) for (let j = 2; j < dest.length; j += 3) dest[j] = Math.max(0.003, dest[j])
     for (let j = 0; j < dest.length; j++) back[j] = rear[j] + dest[j] - base[j]
     rim.forEach((id, i) => {

@@ -374,6 +374,7 @@ export function createStudio(container, config = {}, onChange = () => {}, onEdit
     animateCut = false
   let membrane = null,
     hands = [],
+    navigating = false,
     lastShadow = 0,
     lastFrame = performance.now()
   const scraps = []
@@ -391,11 +392,13 @@ export function createStudio(container, config = {}, onChange = () => {}, onEdit
     )
   }
   function setHands(next) {
+    const wasMounted = hands.some((g) => !g.scrap)
     for (const g of hands) if (g.scrap && !next.includes(g)) g.scrap.release(g.id)
     hands = next
     for (const g of hands) if (g.scrap) g.scrap.hold(g.target, g.rest, g.id)
-    if (hands.length && !membrane) membrane = makeMembrane(null)
-    membrane?.grab(hands.filter((g) => !g.scrap))
+    const mounted = hands.filter((g) => !g.scrap)
+    if (mounted.length && !membrane) membrane = makeMembrane(null)
+    if (mounted.length || wasMounted) membrane?.grab(mounted)
     schedule()
   }
   function clearScraps() {
@@ -411,9 +414,21 @@ export function createStudio(container, config = {}, onChange = () => {}, onEdit
     camera,
     notice,
     paper,
+    pickScrap(ray, maxDistance) {
+      let closest
+      for (const scrap of scraps) {
+        const hit = scrap.intersect(ray)
+        if (hit && hit.distance < maxDistance) {
+          closest = { scrap, hit }
+          maxDistance = hit.distance
+        }
+      }
+      return closest
+    },
     width: W,
     topology: currentTopology,
     settings: () => c,
+    navigating: () => navigating,
     point: (u, v) => paperPoint(u, v, c),
     grip: setHands,
     edit: (patch, phase) => {
@@ -424,7 +439,7 @@ export function createStudio(container, config = {}, onChange = () => {}, onEdit
       if (phase === 'move' || phase === 'split') animateCut = true
       if (phase === 'cancel') {
         animateCut = false
-        clearScraps()
+        if (patch.tears) clearScraps()
       }
       if (phase === 'end' || phase === 'cancel') dragTear = false
       onEdit(patch, phase === 'cancel' ? 'end' : phase)
@@ -457,6 +472,10 @@ export function createStudio(container, config = {}, onChange = () => {}, onEdit
   })
   controls.addEventListener('start', () => {
     transition = null
+    navigating = true
+  })
+  controls.addEventListener('end', () => {
+    navigating = false
   })
   function notify() {
     if (!silent)
@@ -487,7 +506,7 @@ export function createStudio(container, config = {}, onChange = () => {}, onEdit
         }
         if (scraps.length) schedule()
         if (membrane?.step(dt)) {
-          const resting = !membrane.awake && !hands.length
+          const resting = !membrane.awake && !hands.some((g) => !g.scrap)
           if (contact.visible && (now - lastShadow > 65 || !membrane.awake)) {
             contact.material.map?.dispose()
             contact.material.map = contactMap(
@@ -762,9 +781,12 @@ export function createStudio(container, config = {}, onChange = () => {}, onEdit
     setTool(tool) {
       paperTools.setActive(tool === 'paper')
       tearTool.setActive(tool === 'pull')
-      controls.enabled = tool !== 'paper' && tool !== 'pull'
+      controls.enabled = tool !== 'paper'
+      if (tool === 'orbit' || tool === 'pan') controls.listenToKeyEvents(renderer.domElement)
+      else controls.stopListenToKeyEvents()
       transition = null
       controls.mouseButtons.LEFT = tool === 'pan' ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE
+      controls.mouseButtons.RIGHT = tool === 'pull' ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN
       controls.touches.ONE = tool === 'pan' ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE
     },
     cancelGesture() {

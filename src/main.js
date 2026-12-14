@@ -172,7 +172,7 @@ function setTool(next) {
         '</span><i></i><span><b>Scroll</b> to zoom</span><i></i><span><b>Double-click</b> to inspect</span>'
   if (tool === 'pull')
     $('.gestures').innerHTML =
-      '<span><b>Hold &amp; pull</b> the sheet</span><i></i><span><b>Two fingers</b> pull apart</span>'
+      '<span><b>Pull</b> the sheet</span><i></i><span><b>Drag wall</b> to orbit</span><i></i><span><b>Scroll</b> to zoom</span>'
   if (tool === 'paper' || tool === 'pull') $('#canvas-host canvas').focus({ preventScroll: true })
 }
 function cameraChanged({ view, zoom }) {

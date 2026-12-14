@@ -36,6 +36,22 @@ test('a central material grip tears across the tension and keeps the upper strip
   assert(state.retained[materialFace(0.5, 0.9)])
   assert.deepEqual(validateTears(JSON.parse(JSON.stringify([route]))), [route])
 })
+test('a sustained diagonal pull unzips the tape edge and detaches the held bank', () => {
+  for (const [u, v, dx] of [
+    [0.82, 0.73, 19],
+    [0.18, 0.65, -25],
+    [0.85, 0.58, 38],
+  ]) {
+    const load = pullLoad([contact(u, v, dx, -55, 12)])
+    const route = fractureRoute(load, fracture([]))
+    assert.equal(drivenBondCount(load.stretch, 43, route.length), route.length - 1)
+    const partial = fracture([route.slice(0, Math.floor(route.length / 2))])
+    assert.equal(partial.scraps.length, 0)
+    const state = fracture([route])
+    assert(state.scraps.some((scrap) => scrap.triangles.includes(materialFace(u, v))))
+    assert(state.retained[materialFace(u, 0.86)])
+  }
+})
 test('compression, a light tug, and two fingers traveling together keep the fibers intact', () => {
   for (const contacts of [
     [contact(0.5, 0.42, 0, 25, 5)],

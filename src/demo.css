@@ -52,11 +52,16 @@ body {
   touch-action: manipulation;
 }
 .music-control,
+.demo-controls #camera-mode,
 .demo-controls #reset {
   border: 1px solid #27282233;
   border-radius: 24px;
   background: #f8f8f3f5;
   box-shadow: 0 1px 4px #28282112;
+}
+.demo-controls #camera-mode[aria-pressed='true'] {
+  color: #faf9f3;
+  background: #33352f;
 }
 .music-control {
   display: flex;
@@ -106,15 +111,19 @@ body {
   touch-action: pan-y;
 }
 @media (max-width: 480px) {
-  #play-music span {
+  #play-music span,
+  #camera-mode span,
+  #mute-music .sound-prompt {
     display: none;
   }
-  .demo-controls #play-music {
+  .demo-controls #play-music,
+  .demo-controls #camera-mode,
+  .demo-controls #mute-music.prompt {
     width: 44px;
     padding: 0;
   }
 }
-@media (max-width: 350px) {
+@media (max-width: 365px) {
   .demo-controls {
     gap: 5px;
     right: max(8px, env(safe-area-inset-right));
@@ -122,7 +131,11 @@ body {
   .demo-controls #mute-music.prompt { padding: 0 3px; }
   #music-volume { width: 46px; margin-right: 4px; }
   .demo-controls #reset {
-    padding: 0 10px;
+    width: 44px;
+    padding: 0;
+  }
+  #reset span {
+    display: none;
   }
 }
 #music-panel {

@@ -15,6 +15,8 @@ Open the local address printed by Vite in a browser with WebGL 2 enabled. For a 
 
 The home page opens the full-screen paper demo. Grab the sheet and pull, or hold two spots and spread your fingers. Select **Reset** or refresh the page for a fresh sheet. “La Ventanita” by Grupo Sombras starts on load. If the browser requires a gesture for sound, the video starts muted and the first pull or **Sound on** enables audio. The sound controls let you pause, mute, adjust volume, and open the video. The browser remembers your volume and mute settings. [Original video on YouTube](https://www.youtube.com/watch?v=KR1Yx8s0INY)
 
+Drag the wall to orbit, or right-drag over the sheet. Scroll to zoom toward the pointer. Select **Camera** to rotate from anywhere with one finger or pinch to zoom over the paper. Select **Camera** again to pull. **Reset** restores the paper and its original framing.
+
 Open `/studio/` for the editor and saved projects.
 
 ## Work on the scene

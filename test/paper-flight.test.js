@@ -1,7 +1,36 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Group, OrthographicCamera, PlaneGeometry, Scene, Vector3 } from 'three'
+import {
+  DoubleSide,
+  Group,
+  Mesh,
+  MeshBasicMaterial,
+  OrthographicCamera,
+  PlaneGeometry,
+  Raycaster,
+  Scene,
+  Vector3,
+} from 'three'
 import { fallingScrap } from '../src/paper-flight.js'
+
+test('a moving loose piece can be caught at its displayed position after release', () => {
+  const geometry = new PlaneGeometry(2, 1, 8, 6)
+  const surface = new Mesh(geometry, new MeshBasicMaterial({ side: DoubleSide }))
+  const scrap = fallingScrap(new Scene(), new Group(), geometry, [surface], {
+    layers: { wall: false },
+  })
+  const target = new Vector3(2.6, -1.5, 0.8)
+  scrap.hold(target, new Vector3())
+  for (let i = 0; i < 45; i++) scrap.advance(1 / 60)
+  scrap.release()
+  scrap.advance(1 / 60)
+  const center = new Vector3().fromBufferAttribute(geometry.attributes.position, 31)
+  const ray = new Raycaster(center.clone().add(new Vector3(0, 0, 2)), new Vector3(0, 0, -1))
+  const hit = scrap.intersect(ray)
+  assert(hit && hit.uv && center.x > 1.25)
+  scrap.dispose()
+  surface.material.dispose()
+})
 
 test('a newly detached scrap keeps its folds and follows the moving grip on handoff', () => {
   const paper = new PlaneGeometry(2, 1, 8, 6)

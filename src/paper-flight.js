@@ -116,7 +116,7 @@ export function fallingScrap(
   initialPose
 ) {
   geometry.computeBoundingBox()
-  const { min, max } = geometry.boundingBox,
+  const { min, max } = geometry.boundingBox.clone(),
     base = geometry.attributes.position.array.slice()
   const carry = new THREE.Vector3()
   let firstGrip = null,
@@ -127,9 +127,11 @@ export function fallingScrap(
   root.position.copy(notice.position)
   root.quaternion.copy(notice.quaternion)
   scene.add(root)
+  let surface
   for (const source of layers) {
     if (!source.visible) continue
     const mesh = new THREE.Mesh(geometry, source.material)
+    if (source === layers[0]) surface = mesh
     mesh.renderOrder = source.renderOrder
     mesh.frustumCulled = false
     root.add(mesh)
@@ -261,6 +263,13 @@ export function fallingScrap(
     }
   }
   return {
+    intersect(ray) {
+      if (!surface || !root.visible) return null
+      geometry.computeBoundingBox()
+      geometry.computeBoundingSphere()
+      surface.updateWorldMatrix(true, false)
+      return ray.intersectObject(surface, false)[0]
+    },
     hold(target, material = target, id = 0) {
       if (initialPose && !gripOrigin) {
         firstGrip = id

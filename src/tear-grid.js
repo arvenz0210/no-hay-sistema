@@ -158,18 +158,23 @@ export function pullLoad(contacts) {
     const gripSlide = Math.min(1, Math.abs(dx) / 20)
     const anchor = Math.max(0, Math.min(1, u - Math.sign(dx) * gripSlide * 0.34))
     rx = (u - anchor) * 297
-    ry = (v - 0.83) * 210
+    ry = (v - tearLimitV(u)) * 210
     const span = Math.hypot(rx, ry)
     stretch = Math.hypot(rx + dx, ry + dy, dz) - span
     const setback = Math.min(24, span * 0.47)
     center = [u - ((rx / span) * setback) / 297, v - ((ry / span) * setback) / 210]
   }
   const length = Math.hypot(rx, ry)
-  return { stretch: Math.max(0, stretch), center, tangent: [-ry / length, rx / length] }
+  return {
+    stretch: Math.max(0, stretch),
+    center,
+    tangent: [-ry / length, rx / length],
+    grip: b ? null : a.uv,
+  }
 }
 
 export function pullYield(resistance) {
-  return 6 + 0.24 * resistance
+  return 4.5 + 0.12 * resistance
 }
 
 export function materialFace(u, v) {
@@ -196,10 +201,16 @@ export function materialFace(u, v) {
 // destination. Existing free boundaries and opened notches arrest or seed a rip.
 export function fractureRoute(load, topology) {
   const { uv, neighbors, halfEdges, opposite, bonded } = paperLattice()
-  const cx = load.center[0],
-    cy = Math.min(load.center[1], tearLimitV(cx) - 1 / rows),
-    [tx, ty] = load.tangent
-  const f = materialFace(cx, cy)
+  const [tx, ty] = load.tangent
+  let cx = load.center[0],
+    cy = Math.min(load.center[1], tearLimitV(cx) - 1 / rows)
+  let f = materialFace(cx, cy)
+  // On a second pull the projected stress center can be in the missing scrap.
+  // Seed the remaining sheet at the material the finger actually picked up.
+  if (!topology.retained[f] && load.grip) {
+    ;[cx, cy] = load.grip
+    f = materialFace(cx, cy)
+  }
   if (f < 0 || !topology.retained[f]) return []
   let seed = paperLattice()
     .faces.slice(3 * f, 3 * f + 3)
@@ -234,6 +245,9 @@ export function fractureRoute(load, topology) {
     while (path.length < columns + rows) {
       const id = path.at(-1),
         [u, v] = uv[id]
+      // Once an upward-running rip meets the adhesive it can unzip the
+      // exposed fibers along its lip, all the way to the side of the sheet.
+      const alongTape = load.grip && sign * ty >= 0 && v >= tearLimitV(u) - 2 / rows
       let best = -1,
         high = -Infinity
       for (const n of neighbors[id]) {
@@ -250,13 +264,15 @@ export function fractureRoute(load, topology) {
           continue
         const x = (uv[n][0] - u) * 297,
           y = (uv[n][1] - v) * 210
-        const along = (sign * (x * tx + y * ty)) / Math.hypot(x, y)
+        const along = (alongTape ? sign * x : sign * (x * tx + y * ty)) / Math.hypot(x, y)
         if (along < 0.14) continue
         const sx = (uv[n][0] - cx) * 297,
           sy = (uv[n][1] - cy) * 210
         const t = sx * tx + sy * ty
         const grain = 2.8 * Math.sin(t / 18 + cx * 9) + 1.7 * Math.sin(t / 8.3)
-        const cost = Math.abs(sy * tx - sx * ty - grain)
+        const cost = alongTape
+          ? Math.abs((uv[n][1] - tearLimitV(uv[n][0]) + 1 / rows) * 210)
+          : Math.abs(sy * tx - sx * ty - grain)
         const score = along - 0.21 * cost
         if (score > high) {
           high = score
@@ -286,6 +302,6 @@ export function fractureRoute(load, topology) {
 export function drivenBondCount(stretch, resistance, routeLength) {
   return Math.min(
     Math.max(0, routeLength - 1),
-    Math.max(0, Math.floor((stretch - pullYield(resistance)) * 2.2))
+    Math.max(0, Math.floor((stretch - pullYield(resistance)) * (3.9 - resistance * 0.011)))
   )
 }

@@ -12,7 +12,7 @@ test('the held material point follows the finger, keeps the top pinned, and sett
   const rest = front.attributes.position.array.slice()
   const mesh = paperMembrane(front, front.clone(), new BufferGeometry(), [], [], [], null)
   const anchor = new Vector3(0, 0, 0.025)
-  const target = anchor.clone().add(new Vector3(0.12, -0.14, 0.16))
+  const target = anchor.clone().add(new Vector3(0.12, 0.1, 0.16))
   mesh.grab([{ uv: [0.5, 0.5], rest: anchor, target }])
   for (let i = 0; i < 24; i++) mesh.step(1 / 60)
   assert(mesh.offset(0.5, 0.5).add(anchor).distanceTo(target) < 0.012)
@@ -35,7 +35,9 @@ test('the attached paper stays beneath the adhesive during an upper-edge pull an
   mesh.grab([{ uv: gripUV, rest: anchor, target: new Vector3(1.47, 0.10, 0.25) }])
   for (let frame = 0; frame < 80; frame++) {
     if (frame === 35) {
-      assert(mesh.offset(...gripUV).length() > 0.1)
+      const offset = mesh.offset(...gripUV)
+      assert(offset.z > 0.02, 'the exposed paper lifts under the finger')
+      assert(offset.y > -0.1, 'intact fibers run out of length before the finger finishes its pull')
       mesh.grab([])
     }
     mesh.step(1 / 60)
