@@ -481,7 +481,7 @@ export function createStudio(container, config = {}, onChange = () => {}, onEdit
           dt = Math.min(0.06, (now - lastFrame) / 1000)
         lastFrame = now
         for (let i = scraps.length - 1; i >= 0; i--) {
-          if (!scraps[i].advance(dt)) {
+          if (!scraps[i].advance(dt, camera)) {
             scraps[i].dispose()
             scraps.splice(i, 1)
           }

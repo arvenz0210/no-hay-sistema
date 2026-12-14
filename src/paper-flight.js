@@ -53,6 +53,7 @@ function movingShadow(geometry, settings, root) {
     dx = 1.54 * Math.cos(angle),
     dy = 1.54 * Math.sin(angle)
   return {
+    receiver,
     update() {
       let left = Infinity,
         right = -Infinity,
@@ -129,16 +130,24 @@ export function fallingScrap(scene, notice, geometry, layers, settings, initialO
   const w = Math.max(0.001, max.x - min.x),
     h = Math.max(0.001, max.y - min.y),
     z = (min.z + max.z) / 2
-  const dt = 1 / 100,
-    gravity = new THREE.Vector3(0, -9.81 / 0.06907, 0).applyQuaternion(
-      notice.quaternion.clone().invert()
-    )
+  const dt = 1 / 100
+  const worldToPaper = notice.quaternion.clone().invert()
+  const gravity = new THREE.Vector3(0, -9.81 / 0.06907, 0).applyQuaternion(worldToPaper)
+  const horizontal = new THREE.Vector3(1, 0, 0).applyQuaternion(worldToPaper)
   const delta = new THREE.Vector3(),
     velocity = new THREE.Vector3(),
     normal = new THREE.Vector3(),
     across = new THREE.Vector3()
   const wind = new THREE.Vector3(0.26, 0, 0.16)
-  let age = 0,
+  const breeze = new THREE.Vector3()
+  const flutterRate = 3.9 / Math.sqrt(THREE.MathUtils.clamp(Math.sqrt(w * h), 0.55, 2.5))
+  const initialPhase = 2.1 * min.x + 1.6 * min.y + w / (w + h)
+  const bounds = new THREE.Box3(),
+    frustum = new THREE.Frustum(),
+    projection = new THREE.Matrix4()
+  let flightTime = 0,
+    outOfViewTime = 0,
+    retired = false,
     accumulator = 0
   const grips = new Map()
   const currentGrip = new THREE.Vector3()
@@ -157,7 +166,13 @@ export function fallingScrap(scene, notice, geometry, layers, settings, initialO
       )
       const rest = p.clone()
       if (initialOffset) p.add(initialOffset(p.x, p.y))
-      particles.push({ p, prev: p.clone().addScaledVector(speed, initialOffset ? 0 : -dt), rest })
+      particles.push({
+        p,
+        prev: p.clone().addScaledVector(speed, initialOffset ? 0 : -dt),
+        rest,
+        u,
+        v,
+      })
       const i = y * n + x
       if (x) link(i, i - 1, 0.94)
       if (y) link(i, i - n, 0.94)
@@ -176,22 +191,40 @@ export function fallingScrap(scene, notice, geometry, layers, settings, initialO
     weights.push([y * n + x, u - x, v - y])
   }
   function step() {
+    const free = grips.size === 0
+    const faceDrag = free ? 5.2 : 1.2,
+      edgeDrag = free ? 2 : 0.055
+    // At this framing, an unconstrained A4 sheet should drift its own height
+    // in about two seconds. Keep the full gravitational load on a held sheet.
+    const gravityStep = dt * dt * (free ? 0.045 : 1)
+    if (free) flightTime += dt
+    const phase = initialPhase + flightTime * flutterRate
+    const sway = Math.sin(phase),
+      pitch = Math.cos(phase)
+    // A free sheet briefly settles onto the air, then drifts as the pressure
+    // changes across its edges. All forces advance on the fixed solver clock.
+    if (free) breeze.copy(horizontal).multiplyScalar(1.15 * sway + 0.2 * Math.sin(1.7 * phase))
     normal.subVectors(particles[n - 1].p, particles[0].p)
     across.subVectors(particles[n * (n - 1)].p, particles[0].p)
     normal.cross(across).normalize()
     for (const node of particles) {
+      if (free) {
+        breeze.z =
+          0.38 / (1 + node.p.z) + (node.u - 0.5) * 1.6 * sway + (node.v - 0.5) * 1.8 * pitch
+      }
+      const air = free ? breeze : wind
       velocity
         .subVectors(node.p, node.prev)
         .multiplyScalar(1 / dt)
-        .sub(wind)
+        .sub(air)
       const vn = velocity.dot(normal)
-      const drag = 1 / (1 + Math.abs(vn) * 1.2 * dt)
+      const drag = 1 / (1 + Math.abs(vn) * faceDrag * dt)
       velocity
         .addScaledVector(normal, vn * (drag - 1))
-        .multiplyScalar(1 / (1 + 0.055 * velocity.length() * dt))
-        .add(wind)
+        .multiplyScalar(1 / (1 + edgeDrag * velocity.length() * dt))
+        .add(air)
       node.prev.copy(node.p)
-      node.p.addScaledVector(velocity, dt).addScaledVector(gravity, dt * dt)
+      node.p.addScaledVector(velocity, dt).addScaledVector(gravity, gravityStep)
     }
     for (let pass = 0; pass < 4; pass++) {
       for (const [a, b, len, k] of links) {
@@ -241,17 +274,23 @@ export function fallingScrap(scene, notice, geometry, layers, settings, initialO
       }
       grip.target.copy(target)
       grip.target.z -= grip.offsetZ
-      age = 0
+      flightTime = outOfViewTime = 0
     },
     release(id = 0) {
-      grips.delete(id)
-      age = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 2.3 : 0
+      if (!grips.delete(id) || grips.size) return
+      retired = !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      // Retain the direction of the handoff but soften the last frame's
+      // constraint impulse, which can otherwise launch a light scrap.
+      for (const node of particles) {
+        delta.subVectors(node.p, node.prev)
+        node.prev.copy(node.p).addScaledVector(delta, -1 / (1 + delta.length() / (2.4 * dt)))
+      }
     },
     setVisible(value) {
       root.visible = value
     },
-    advance(elapsed) {
-      if (!grips.size) age += elapsed
+    advance(elapsed, camera) {
+      if (retired) return false
       accumulator += Math.min(0.06, elapsed)
       while (accumulator >= dt) {
         step()
@@ -273,7 +312,21 @@ export function fallingScrap(scene, notice, geometry, layers, settings, initialO
       geometry.attributes.position.needsUpdate = true
       geometry.computeVertexNormals()
       shadow?.update()
-      return age < 2.3
+      if (camera && !grips.size && flightTime > 0.35) {
+        // A slow scrap can stay visible much longer in a portrait viewport.
+        // Retire it after both the sheet and its cast shadow have left the view.
+        root.updateWorldMatrix(true, true)
+        bounds.makeEmpty()
+        for (const node of particles) bounds.expandByPoint(node.p)
+        bounds.expandByScalar((max.z - min.z) / 2 + 0.08).applyMatrix4(root.matrixWorld)
+        frustum.setFromProjectionMatrix(
+          projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+        )
+        const visible =
+          frustum.intersectsBox(bounds) || (shadow && frustum.intersectsObject(shadow.receiver))
+        outOfViewTime = visible ? 0 : outOfViewTime + elapsed
+      }
+      return outOfViewTime < 0.3
     },
     dispose() {
       root.removeFromParent()
