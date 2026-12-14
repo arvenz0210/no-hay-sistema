@@ -1,0 +1,63 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  paperLattice,
+  fracture,
+  pullYield,
+  pullLoad,
+  fractureRoute,
+  drivenBondCount,
+  materialFace,
+  validateTears,
+} from '../src/tear-grid.js'
+
+const contact = (u, v, dx, dy, dz = 0) => ({ uv: [u, v], travel: [dx, dy, dz] })
+test('a central material grip tears across the tension and keeps the upper strip attached', () => {
+  const load = pullLoad([contact(0.5, 0.45, 0, -82, 12)])
+  const route = fractureRoute(load, fracture([]))
+  const uv = paperLattice().uv
+  assert(Math.abs(uv[route[0]][0] - uv[route.at(-1)][0]) > 0.95)
+  assert(Math.abs(uv[route[0]][1] - uv[route.at(-1)][1]) < 0.04)
+  assert.equal(drivenBondCount(load.stretch, 43, route.length), route.length - 1)
+  const state = fracture([route])
+  assert.equal(state.scraps.length, 1)
+  assert(state.scraps[0].triangles.includes(materialFace(0.5, 0.45)))
+  assert(state.retained[materialFace(0.5, 0.9)])
+  assert.deepEqual(validateTears(JSON.parse(JSON.stringify([route]))), [route])
+})
+test('compression, a light tug, and two fingers traveling together keep the fibers intact', () => {
+  for (const contacts of [
+    [contact(0.5, 0.42, 0, 25, 5)],
+    [contact(0.5, 0.42, 0, -4, 2)],
+    [contact(0.35, 0.35, 45, -25, 8), contact(0.7, 0.4, 45, -25, 8)],
+    [contact(0.3, 0.4, 20, 0), contact(0.7, 0.4, -20, 0)],
+  ]) {
+    assert.equal(drivenBondCount(pullLoad(contacts).stretch, 43, 100), 0)
+  }
+  assert.equal(pullLoad([contact(0.5, 0.87, 0, -70)]), null)
+  assert(pullYield(0) < pullYield(100))
+})
+test('spreading two fingers opens a slit between their material coordinates', () => {
+  const load = pullLoad([contact(0.3, 0.45, -37, 0), contact(0.7, 0.45, 37, 0)])
+  const route = fractureRoute(load, fracture([])),
+    uv = paperLattice().uv
+  assert(route.length > 30)
+  assert(Math.max(...route.map((i) => Math.abs(uv[i][0] - 0.5))) < 0.06)
+  const torn = fracture([route])
+  assert(torn.retained[materialFace(0.3, 0.45)] && torn.retained[materialFace(0.7, 0.45)])
+  assert.equal(torn.scraps.length, 0)
+})
+test('repeated traction propagates an existing notch and releases the held piece', () => {
+  const load = pullLoad([contact(0.76, 0.25, 35, -65, 12)]),
+    first = fractureRoute(load, fracture([]))
+  for (const fraction of [0.25, 0.6, 0.9]) {
+    const partial = first.slice(0, Math.floor(first.length * fraction))
+    const state = fracture([partial])
+    assert.equal(state.scraps.length, 0)
+    const more = fractureRoute(load, state)
+    assert.equal(more[0], partial.at(-1))
+    const result = fracture([partial, more])
+    assert.equal(result.scraps.length, 1)
+    assert(result.scraps[0].triangles.includes(materialFace(0.76, 0.25)))
+  }
+})

@@ -1,0 +1,285 @@
+// Vertex ids are part of the on-disk project format. The lattice is deterministic.
+const columns = 104,
+  rows = 74
+const stride = columns + 1
+const vertexCount = stride * (rows + 1)
+let cached
+
+export const nextCorner = (h) => (h % 3 === 2 ? h - 2 : h + 1)
+export const bondKey = (a, b) => Math.min(a, b) * vertexCount + Math.max(a, b)
+
+export function paperLattice() {
+  if (cached) return cached
+  const uv = [],
+    faces = [],
+    neighbors = Array.from({ length: vertexCount }, () => [])
+  let seed = 44817
+  const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
+  for (let y = 0; y <= rows; y++)
+    for (let x = 0; x <= columns; x++) {
+      uv.push([
+        (x + (x && x < columns ? (random() - 0.5) * 0.55 : 0)) / columns,
+        (y + (y && y < rows ? (random() - 0.5) * 0.55 : 0)) / rows,
+      ])
+      if (x < columns && y < rows) {
+        const a = y * stride + x,
+          b = a + 1,
+          c = a + stride,
+          d = c + 1
+        if (random() < 0.5) faces.push(a, b, d, a, d, c)
+        else faces.push(a, b, c, b, d, c)
+      }
+    }
+  const opposite = new Int32Array(faces.length).fill(-1),
+    halfEdges = new Map()
+  for (let h = 0; h < faces.length; h++) {
+    const a = faces[h],
+      b = faces[nextCorner(h)],
+      key = bondKey(a, b)
+    const other = halfEdges.get(key)
+    if (other === undefined) {
+      halfEdges.set(key, h)
+      neighbors[a].push(b)
+      neighbors[b].push(a)
+    } else {
+      opposite[h] = other
+      opposite[other] = h
+    }
+  }
+  cached = { uv, faces, neighbors, opposite, halfEdges }
+  return cached
+}
+
+export function validateTears(value) {
+  if (!Array.isArray(value) || !value.length) return []
+  const { neighbors } = paperLattice()
+  return value
+    .filter(
+      (path) =>
+        Array.isArray(path) &&
+        path.length > 1 &&
+        path.length <= vertexCount &&
+        path.every(
+          (v, i) =>
+            Number.isInteger(v) &&
+            v >= 0 &&
+            v < vertexCount &&
+            (!i || neighbors[path[i - 1]].includes(v))
+        )
+    )
+    .map((path) => path.slice())
+}
+
+// Faces connected to the taped band remain on the wall. Connectivity across
+// a broken bond is removed even when both faces belong to the same flap.
+export function fracture(paths) {
+  const grid = paperLattice(),
+    { faces, opposite, uv } = grid
+  const broken = new Map()
+  for (const path of paths)
+    for (let i = 1; i < path.length; i++) broken.set(bondKey(path[i - 1], path[i]), path[i - 1])
+  const blocked = new Uint8Array(faces.length)
+  for (const k of broken.keys()) {
+    const h = grid.halfEdges.get(k)
+    if (h === undefined) continue
+    blocked[h] = 1
+    if (opposite[h] >= 0) blocked[opposite[h]] = 1
+  }
+  const seen = new Uint8Array(faces.length / 3),
+    retained = new Uint8Array(seen.length),
+    scraps = []
+  for (let first = 0; first < seen.length; first++) {
+    if (seen[first]) continue
+    const group = [first]
+    seen[first] = 1
+    let mounted = false
+    for (let i = 0; i < group.length; i++) {
+      for (let j = 0; j < 3; j++) {
+        const h = 3 * group[i] + j
+        if (uv[faces[h]][1] > 0.82) mounted = true
+        const other = opposite[h]
+        if (other < 0 || blocked[h]) continue
+        const f = Math.floor(other / 3)
+        if (!seen[f]) {
+          seen[f] = 1
+          group.push(f)
+        }
+      }
+    }
+    if (mounted) {
+      for (const f of group) retained[f] = 1
+    } else scraps.push({ id: first, triangles: group })
+  }
+  const boundary = new Set()
+  for (let h = 0; h < faces.length; h++)
+    if (retained[Math.floor(h / 3)] && (opposite[h] < 0 || blocked[h])) {
+      boundary.add(faces[h])
+      boundary.add(faces[nextCorner(h)])
+    }
+  const tips = []
+  for (const path of paths) {
+    if (path.length < 2) continue
+    const reach = Math.min(5, path.length - 1)
+    for (const [tip, behind] of [
+      [path[0], path[reach]],
+      [path.at(-1), path.at(-1 - reach)],
+    ]) {
+      const [u, v] = uv[tip]
+      if (!boundary.has(tip) || u === 0 || u === 1 || v === 0 || v > 0.79) continue
+      const degree = grid.neighbors[tip].filter((id) => broken.has(bondKey(id, tip))).length
+      if (degree === 1) tips.push([tip, behind])
+    }
+  }
+  return { broken, blocked, retained, scraps, boundary, tips }
+}
+
+// A grip refers to a material point throughout the gesture. All load calculations
+// use millimeters on the original A4 sheet, independent of the camera and zoom.
+export function pullLoad(contacts) {
+  const [a, b] = contacts
+  if (!a) return null
+  const [u, v] = a.uv
+  const [dx, dy, dz] = a.travel
+  let rx, ry, stretch, center
+  if (b) {
+    rx = (u - b.uv[0]) * 297
+    ry = (v - b.uv[1]) * 210
+    const span = Math.hypot(rx, ry)
+    if (span < 6) return null
+    stretch = Math.hypot(rx + dx - b.travel[0], ry + dy - b.travel[1], dz - b.travel[2]) - span
+    center = [(u + b.uv[0]) / 2, (v + b.uv[1]) / 2]
+  } else {
+    if (v >= 0.81) return null
+    // The tape distributes lateral traction along its width. Pushing toward it
+    // takes up slack and folds the sheet before it can develop tensile load.
+    const gripSlide = Math.min(1, Math.abs(dx) / 20)
+    const anchor = Math.max(0, Math.min(1, u - Math.sign(dx) * gripSlide * 0.34))
+    rx = (u - anchor) * 297
+    ry = (v - 0.83) * 210
+    const span = Math.hypot(rx, ry)
+    stretch = Math.hypot(rx + dx, ry + dy, dz) - span
+    const setback = Math.min(24, span * 0.47)
+    center = [u - ((rx / span) * setback) / 297, v - ((ry / span) * setback) / 210]
+  }
+  const length = Math.hypot(rx, ry)
+  return { stretch: Math.max(0, stretch), center, tangent: [-ry / length, rx / length] }
+}
+
+export function pullYield(resistance) {
+  return 6 + 0.24 * resistance
+}
+
+export function materialFace(u, v) {
+  const { uv, faces } = paperLattice()
+  const col = Math.min(columns - 1, Math.max(0, Math.floor(u * columns)))
+  const row = Math.min(rows - 1, Math.max(0, Math.floor(v * rows)))
+  // The jittered vertices can put the hit in a neighboring regular cell.
+  for (let y = Math.max(0, row - 1); y <= Math.min(rows - 1, row + 1); y++)
+    for (let x = Math.max(0, col - 1); x <= Math.min(columns - 1, col + 1); x++)
+      for (let k = 0; k < 2; k++) {
+        const f = (y * columns + x) * 2 + k
+        let inside = true
+        for (let j = 0; j < 3; j++) {
+          const a = uv[faces[3 * f + j]],
+            b = uv[faces[3 * f + ((j + 1) % 3)]]
+          if ((b[0] - a[0]) * (v - a[1]) - (b[1] - a[1]) * (u - a[0]) < -1e-10) inside = false
+        }
+        if (inside) return f
+      }
+  return -1
+}
+
+// Follow the fibers across the tensile axis. The cursor never supplies a crack
+// destination. Existing free boundaries and opened notches arrest or seed a rip.
+export function fractureRoute(load, topology) {
+  const { uv, neighbors, halfEdges, opposite } = paperLattice()
+  const [cx, cy] = load.center,
+    [tx, ty] = load.tangent
+  const f = materialFace(cx, Math.min(0.79, cy))
+  if (f < 0 || !topology.retained[f]) return []
+  let seed = paperLattice()
+    .faces.slice(3 * f, 3 * f + 3)
+    .sort(
+      (a, b) =>
+        Math.hypot((uv[a][0] - cx) * 297, (uv[a][1] - cy) * 210) -
+        Math.hypot((uv[b][0] - cx) * 297, (uv[b][1] - cy) * 210)
+    )[0]
+  let bestTip = Infinity,
+    continuation = 0
+  for (const [id, behind] of topology.tips) {
+    const [u, v] = uv[id],
+      [x, y] = uv[behind]
+    const dx = (u - x) * 297,
+      dy = (v - y) * 210
+    const alignment = (tx * dx + ty * dy) / Math.hypot(dx, dy)
+    const sx = (u - cx) * 297,
+      sy = (v - cy) * 210
+    const normalDistance = Math.abs(sy * tx - sx * ty)
+    const cost = normalDistance + 0.09 * Math.abs(sx * tx + sy * ty)
+    if (Math.abs(alignment) > 0.62 && normalDistance < 17 && cost < bestTip) {
+      seed = id
+      continuation = Math.sign(alignment)
+      bestTip = cost
+    }
+  }
+  const used = new Set([seed])
+  function branch(sign) {
+    const path = [seed]
+    while (path.length < columns + rows) {
+      const id = path.at(-1),
+        [u, v] = uv[id]
+      let best = -1,
+        high = -Infinity
+      for (const n of neighbors[id]) {
+        if (used.has(n) || uv[n][1] > 0.804) continue
+        const key = bondKey(id, n),
+          h = halfEdges.get(key),
+          other = opposite[h]
+        if (
+          other < 0 ||
+          topology.blocked[h] ||
+          !topology.retained[Math.floor(h / 3)] ||
+          !topology.retained[Math.floor(other / 3)]
+        )
+          continue
+        const x = (uv[n][0] - u) * 297,
+          y = (uv[n][1] - v) * 210
+        const along = (sign * (x * tx + y * ty)) / Math.hypot(x, y)
+        if (along < 0.14) continue
+        const sx = (uv[n][0] - cx) * 297,
+          sy = (uv[n][1] - cy) * 210
+        const t = sx * tx + sy * ty
+        const grain = 2.8 * Math.sin(t / 18 + cx * 9) + 1.7 * Math.sin(t / 8.3)
+        const cost = Math.abs(sy * tx - sx * ty - grain)
+        const score = along - 0.21 * cost
+        if (score > high) {
+          high = score
+          best = n
+        }
+      }
+      if (best < 0) break
+      used.add(best)
+      path.push(best)
+      if (topology.boundary.has(best)) break
+    }
+    return path
+  }
+  if (continuation) return branch(continuation)
+  const left = branch(-1),
+    right = branch(1)
+  const reachesLeft = topology.boundary.has(left.at(-1))
+  const reachesRight = topology.boundary.has(right.at(-1))
+  // Begin at the closest stress raiser. If both branches end inside the
+  // mounted strip there is no exposed notch from which to propagate.
+  if (!reachesLeft && !reachesRight) return []
+  const startLeft = reachesLeft && (!reachesRight || left.length <= right.length)
+  const [start, end] = startLeft ? [left, right] : [right, left]
+  return start.reverse().concat(end.slice(1))
+}
+
+export function drivenBondCount(stretch, resistance, routeLength) {
+  return Math.min(
+    Math.max(0, routeLength - 1),
+    Math.max(0, Math.floor((stretch - pullYield(resistance)) * 2.2))
+  )
+}
