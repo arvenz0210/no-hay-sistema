@@ -8,7 +8,8 @@ const errorMessage = panel.querySelector('.media-error')
 const preferenceKey = 'no-hay-sistema.sound.v1'
 let level = 0.45,
   muted = false,
-  waitingForGesture = true
+  waitingForGesture = true,
+  mutedForAutoplay = false
 
 try {
   const stored = JSON.parse(localStorage.getItem(preferenceKey))
@@ -47,17 +48,20 @@ function enableGain() {
 
 function drawSound() {
   if (gain) gain.gain.setTargetAtTime(muted ? 0 : level, context.currentTime, 0.015)
-  volume.value = muted ? 0 : Math.round(level * 100)
+  const silent = muted || mutedForAutoplay
+  volume.value = silent ? 0 : Math.round(level * 100)
   volume.setAttribute('aria-valuetext', volume.value + '%')
-  const label = muted ? 'Unmute music' : 'Mute music'
+  const label = silent ? 'Unmute music' : 'Mute music'
   mute.setAttribute('aria-label', label)
   mute.title = label
-  mute.classList.toggle('muted', muted)
+  mute.classList.toggle('muted', silent)
+  mute.classList.toggle('prompt', mutedForAutoplay)
+  mute.querySelector('.sound-prompt').hidden = !mutedForAutoplay
 }
 
 function applySound() {
   if (nativeVolume) video.volume = level
-  video.muted = muted
+  video.muted = muted || mutedForAutoplay
   drawSound()
 }
 
@@ -87,7 +91,7 @@ function playbackError() {
   showVideo(true)
 }
 
-async function startTrack() {
+async function startTrack(allowMutedStart = false) {
   try {
     enableGain()
     if (video.error) video.load()
@@ -95,6 +99,11 @@ async function startTrack() {
   } catch (error) {
     if (error.name === 'NotAllowedError') {
       waitingForGesture = true
+      if (allowMutedStart && !video.muted) {
+        mutedForAutoplay = true
+        applySound()
+        await startTrack()
+      }
     } else if (error.name !== 'AbortError') {
       playbackError()
     }
@@ -103,23 +112,33 @@ async function startTrack() {
 
 function retryAutoplay() {
   if (context?.state === 'suspended') context.resume().catch(() => {})
-  if (waitingForGesture && video.paused) startTrack()
+  if (mutedForAutoplay && (!video.paused || waitingForGesture)) {
+    mutedForAutoplay = false
+    applySound()
+    startTrack()
+  } else if (waitingForGesture && video.paused) startTrack()
 }
 
 play.addEventListener('click', () => {
   waitingForGesture = false
   if (!video.paused && !video.ended) video.pause()
-  else startTrack()
+  else {
+    mutedForAutoplay = false
+    applySound()
+    startTrack()
+  }
 })
 
 mute.addEventListener('click', () => {
-  muted = !muted
+  muted = !(muted || mutedForAutoplay)
+  mutedForAutoplay = false
   applySound()
   saveLevel()
   retryAutoplay()
 })
 
 volume.addEventListener('input', () => {
+  mutedForAutoplay = false
   const next = volume.valueAsNumber / 100
   if (next > 0) level = next
   muted = next === 0
@@ -131,7 +150,11 @@ volume.addEventListener('input', () => {
 // Keep the toolbar in sync if the user changes sound in the native video controls.
 video.addEventListener('volumechange', () => {
   const nextLevel = nativeVolume && video.volume > 0 ? video.volume : level
-  const isMuted = video.muted || (nativeVolume && video.volume === 0)
+  if (!video.muted && mutedForAutoplay) {
+    mutedForAutoplay = false
+    drawSound()
+  }
+  const isMuted = (video.muted && !mutedForAutoplay) || (nativeVolume && video.volume === 0)
   if (nextLevel === level && isMuted === muted) return
   level = nextLevel
   muted = isMuted
@@ -155,10 +178,13 @@ disclosure.addEventListener('click', () => {
 
 function onGesture(event) {
   if (!event.isTrusted || event.target.closest('.music-control')) return
+  if (event.type === 'pointerdown' && event.pointerType !== 'mouse') return
+  if (navigator.userActivation?.isActive === false) return
   retryAutoplay()
 }
 document.addEventListener('pointerdown', onGesture, { capture: true, passive: true })
 document.addEventListener('pointerup', onGesture, { capture: true, passive: true })
+document.addEventListener('click', onGesture, { capture: true })
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && !panel.hidden && !document.fullscreenElement) {
     showVideo(false)
@@ -168,4 +194,5 @@ document.addEventListener('keydown', (event) => {
 })
 
 applySound()
-startTrack()
+video.src = video.dataset.src
+startTrack(true)

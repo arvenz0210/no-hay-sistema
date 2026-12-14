@@ -27,13 +27,14 @@
               <path class="sound-waves" d="M16 9a5 5 0 0 1 0 6m3-9a9 9 0 0 1 0 12"/>
               <path class="silent-mark" d="m16 9 5 6m0-6-5 6"/>
             </svg>
+            <span class="sound-prompt" hidden>Sound on</span>
           </button>
           <input id="music-volume" type="range" min="0" max="100" value="45" step="1" aria-label="Music volume" title="Music volume" />
           <button id="show-video" type="button" aria-expanded="false" aria-controls="music-panel" aria-label="Show music video" title="Show music video">
             <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 9.5 4.5-4.5 4.5 4.5"/></svg>
           </button>
           <figure id="music-panel" hidden>
-            <video id="music-video" controls playsinline preload="metadata" width="720" height="720" src="/media/la-ventanita.mp4" poster="/media/la-ventanita-cover.jpg" aria-label="La Ventanita by Grupo Sombras"></video>
+            <video id="music-video" autoplay muted controls playsinline preload="auto" width="720" height="720" data-src="/media/la-ventanita.mp4" poster="/media/la-ventanita-cover.jpg" aria-label="La Ventanita by Grupo Sombras"></video>
             <figcaption>
               <a href="https://www.youtube.com/watch?v=KR1Yx8s0INY" target="_blank" rel="noopener noreferrer" aria-label="La Ventanita by Grupo Sombras on YouTube">
                 <strong>La Ventanita</strong><span>Grupo Sombras</span>
@@ -51,6 +52,7 @@
       </div>
       <p id="status" role="status">Loading paper…</p>
     </main>
+    <script type="module" src="/src/music-player.js"></script>
     <script type="module" src="/src/demo.js"></script>
   </body>
 </html>

@@ -68,6 +68,11 @@ body {
   padding: 0;
   position: relative;
 }
+.demo-controls #mute-music.prompt {
+  width: auto;
+  padding: 0 9px;
+}
+.sound-prompt { font-size: 12px; white-space: nowrap; }
 #show-video::before {
   content: '';
   position: absolute;
@@ -114,6 +119,8 @@ body {
     gap: 5px;
     right: max(8px, env(safe-area-inset-right));
   }
+  .demo-controls #mute-music.prompt { padding: 0 3px; }
+  #music-volume { width: 46px; margin-right: 4px; }
   .demo-controls #reset {
     padding: 0 10px;
   }

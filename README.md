@@ -13,7 +13,7 @@ npm run dev
 
 Open the local address printed by Vite in a browser with WebGL 2 enabled. For a production build, run `npm run build`, then `npm run preview` to serve it.
 
-The home page opens the full-screen paper demo. Grab the sheet and pull, or hold two spots and spread your fingers. Select **Reset** or refresh the page for a fresh sheet. “La Ventanita” by Grupo Sombras starts automatically when the browser permits audible playback, or on the first interaction. The sound controls let you pause, mute, adjust volume, and open the video. The browser remembers your volume and mute settings. [Original video on YouTube](https://www.youtube.com/watch?v=KR1Yx8s0INY)
+The home page opens the full-screen paper demo. Grab the sheet and pull, or hold two spots and spread your fingers. Select **Reset** or refresh the page for a fresh sheet. “La Ventanita” by Grupo Sombras starts on load. If the browser requires a gesture for sound, the video starts muted and the first pull or **Sound on** enables audio. The sound controls let you pause, mute, adjust volume, and open the video. The browser remembers your volume and mute settings. [Original video on YouTube](https://www.youtube.com/watch?v=KR1Yx8s0INY)
 
 Open `/studio/` for the editor and saved projects.
 
