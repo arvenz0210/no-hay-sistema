@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { paperFreedom } from './tape-contact.js'
+import { tearContact } from './tear-contact.js'
 import { paperLattice, nextCorner, bondKey } from './tear-grid.js'
 
 function makeGeometry(positions, uv, indices) {
@@ -14,7 +15,7 @@ function makeGeometry(positions, uv, indices) {
 
 // Across a growing tear, two vertices may have the same UV on opposite lips.
 // The triangle corner identifies which piece of printed paper to carry forward.
-export function transferTearPose(front, oldCorners, vertexCorners) {
+export function transferTearPose(front, oldCorners, vertexCorners, materialUV = paperLattice().uv) {
   const position = front.attributes.position.array
   const pose = new Float32Array(vertexCorners.length * 3)
   if (oldCorners) {
@@ -28,10 +29,10 @@ export function transferTearPose(front, oldCorners, vertexCorners) {
   }
   // The first cut changes the intact plane to the irregular fiber grid.
   // Interpolate each new vertex on the old rendered triangle.
-  const { uv, faces } = paperLattice()
+  const { faces } = paperLattice()
   const { widthSegments: cols, heightSegments: rows } = front.parameters
   for (let i = 0; i < vertexCorners.length; i++) {
-    const [u, v] = uv[faces[vertexCorners[i]]]
+    const [u, v] = materialUV[faces[vertexCorners[i]]]
     const x = u * cols,
       y = (1 - v) * rows
     const col = Math.min(cols - 1, Math.floor(x)),
@@ -54,8 +55,8 @@ export function transferTearPose(front, oldCorners, vertexCorners) {
   return pose
 }
 
-export function looseSurface(triangles, point, vertexCorners) {
-  const { faces, uv } = paperLattice(),
+export function looseSurface(triangles, point, vertexCorners, uv = paperLattice().uv) {
+  const { faces } = paperLattice(),
     keys = new Map(),
     xyz = [],
     tex = [],
@@ -75,7 +76,9 @@ export function looseSurface(triangles, point, vertexCorners) {
 }
 
 export function tornSheet(topology, point, thickness) {
-  const { faces, uv, opposite } = paperLattice()
+  const lattice = paperLattice()
+  const { faces, opposite } = lattice
+  const uv = topology.materialUV
   const { blocked, retained, broken } = topology
   const corners = new Int32Array(faces.length).fill(-1),
     vertexCorners = [],
@@ -177,10 +180,12 @@ export function tornSheet(topology, point, thickness) {
       for (let d = 0; d < 3; d++) offsets[3 * n + d] = offsets[3 * i + d] * 0.74
     }
   }
+  const free = Float32Array.from(source, (id) => paperFreedom(...uv[id]))
   for (const i of seeds) {
-    const freedom = paperFreedom(tex[2 * i], tex[2 * i + 1])
+    const freedom = free[i]
     for (let d = 0; d < 3; d++) xyz[3 * i + d] += freedom * offsets[3 * i + d]
   }
+  const resolveContact = tearContact(topology, lattice, corners, nearby, free, thickness)
   const front = makeGeometry(xyz, tex, indices)
   const back = [],
     backIndices = []
@@ -260,6 +265,7 @@ export function tornSheet(topology, point, thickness) {
   }
   return {
     front,
+    resolveContact,
     reverse,
     fuzz,
     outlines,

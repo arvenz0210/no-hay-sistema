@@ -75,7 +75,7 @@ export function attachTearTool({
       frame,
       pad,
       scrap: loose?.scrap,
-      face: materialFace(...uv),
+      face: materialFace(...uv, topology().materialUV),
       rest,
       origin,
       target: origin.clone(),

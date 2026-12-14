@@ -73,6 +73,48 @@ export function validateTears(value) {
     .map((path) => path.slice())
 }
 
+// Round grid-sized corners in material space. Both lips and the departing
+// scrap sample the same point on the printed sheet. Keep endpoints, junctions
+// and the outside border fixed so extending a slit cannot move its origin.
+function tearCoordinates(lattice, broken) {
+  if (!broken.size) return lattice.uv
+  const neighbors = new Map()
+  for (const key of broken.keys()) {
+    const h = lattice.halfEdges.get(key)
+    if (h === undefined) continue
+    const a = lattice.faces[h], b = lattice.faces[nextCorner(h)]
+    for (const [v, n] of [[a, b], [b, a]]) {
+      if (!neighbors.has(v)) neighbors.set(v, [])
+      neighbors.get(v).push(n)
+    }
+  }
+  const uv = lattice.uv.slice()
+  for (const [v, adjacent] of neighbors) {
+    const [u, t] = uv[v]
+    if (adjacent.length !== 2 || u === 0 || u === 1 || t === 0 || t === 1) continue
+    const [a, b] = adjacent.map((n) => lattice.uv[n])
+    const du = 0.23 * (a[0] + b[0] - 2 * u), dv = 0.23 * (a[1] + b[1] - 2 * t)
+    let scale = 1
+    // A short, angled fiber can border a very thin triangle. Stop the
+    // relaxation before it inverts the print or makes picking ambiguous.
+    for (const n of lattice.neighbors[v]) {
+      const edge = lattice.halfEdges.get(bondKey(v, n))
+      const h = lattice.faces[edge] === v ? edge : lattice.opposite[edge]
+      const j = nextCorner(h), k = nextCorner(j)
+      const p = lattice.faces[j], q = lattice.faces[k]
+      const dx = uv[q][0] - uv[p][0], dy = uv[q][1] - uv[p][1]
+      const change = dx * dv - dy * du
+      if (change >= 0) continue
+      const area = dx * (t - uv[p][1]) - dy * (u - uv[p][0])
+      const [px, py] = lattice.uv[p], [qx, qy] = lattice.uv[q]
+      const original = (qx - px) * (t - py) - (qy - py) * (u - px)
+      scale = Math.min(scale, Math.max(0, (area - 0.25 * original) / -change))
+    }
+    uv[v] = [u + scale * du, t + scale * dv]
+  }
+  return uv
+}
+
 // Faces connected to the taped band remain on the wall. Connectivity across
 // a broken bond is removed even when both faces belong to the same flap.
 export function fracture(paths) {
@@ -133,7 +175,15 @@ export function fracture(paths) {
       if (degree === 1) tips.push([tip, behind])
     }
   }
-  return { broken, blocked, retained, scraps, boundary, tips }
+  return {
+    broken,
+    blocked,
+    retained,
+    scraps,
+    boundary,
+    tips,
+    materialUV: tearCoordinates(grid, broken),
+  }
 }
 
 // A grip refers to a material point throughout the gesture. All load calculations
@@ -183,8 +233,8 @@ export function pullYield(resistance) {
   return 4.5 + 0.12 * resistance
 }
 
-export function materialFace(u, v) {
-  const { uv, faces } = paperLattice()
+export function materialFace(u, v, uv = paperLattice().uv) {
+  const { faces } = paperLattice()
   const col = Math.min(columns - 1, Math.max(0, Math.floor(u * columns)))
   const row = Math.min(rows - 1, Math.max(0, Math.floor(v * rows)))
   // The jittered vertices can put the hit in a neighboring regular cell.
@@ -211,12 +261,12 @@ export function fractureRoute(load, topology, activeTip) {
   const origin = activeTip === undefined ? load.center : uv[activeTip]
   let cx = origin[0],
     cy = Math.min(origin[1], tearLimitV(cx) - 1 / rows)
-  let f = materialFace(cx, cy)
+  let f = materialFace(cx, cy, topology.materialUV)
   // On a second pull the projected stress center can be in the missing scrap.
   // Seed the remaining sheet at the material the finger actually picked up.
   if (!topology.retained[f] && load.grip) {
     ;[cx, cy] = load.grip
-    f = materialFace(cx, cy)
+    f = materialFace(cx, cy, topology.materialUV)
   }
   if (f < 0 || !topology.retained[f]) return []
   let seed = paperLattice()
@@ -325,6 +375,9 @@ export function steerFracture(load, topology, base, route, opened) {
   const turned = route.slice(0, opened).concat(onward)
   // The finger supplies tension to its own flap. A proposed turn which sheds
   // the opposite bank would leave the held paper stretched against the tape.
-  if (load.grip && fracture([...base, turned]).retained[materialFace(...load.grip)]) return route
+  if (load.grip) {
+    const next = fracture([...base, turned])
+    if (next.retained[materialFace(...load.grip, next.materialUV)]) return route
+  }
   return turned
 }

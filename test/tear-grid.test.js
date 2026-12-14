@@ -102,3 +102,23 @@ test('repeated traction propagates an existing notch and releases the held piece
     assert(result.scraps[0].triangles.includes(materialFace(0.76, 0.25)))
   }
 })
+
+test('rounding a short turn preserves the printed triangles and fingertip hit on both lips', () => {
+  const path = [786, 892, 891]
+  const { materialUV } = fracture([path])
+  const { faces, uv } = paperLattice()
+  assert.notDeepEqual(materialUV[path[1]], uv[path[1]])
+  assert.equal(materialUV[path[0]], uv[path[0]])
+  assert.equal(materialUV[path[2]], uv[path[2]])
+  for (let h = 0; h < faces.length; h += 3) {
+    const ids = faces.slice(h, h + 3)
+    if (!ids.includes(path[1])) continue
+    const area = (coords) => {
+      const [a, b, c] = ids.map((i) => coords[i])
+      return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    }
+    assert(area(materialUV) / area(uv) >= 0.25 - 1e-10)
+    const center = [0, 1].map((k) => ids.reduce((sum, i) => sum + materialUV[i][k] / 3, 0))
+    assert.equal(materialFace(...center, materialUV), h / 3)
+  }
+})

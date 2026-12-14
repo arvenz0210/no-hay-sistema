@@ -132,6 +132,8 @@ export function fallingScrap(
     if (!source.visible) continue
     const mesh = new THREE.Mesh(geometry, source.material)
     if (source === layers[0]) surface = mesh
+    mesh.castShadow = source.castShadow
+    mesh.receiveShadow = source.receiveShadow
     mesh.renderOrder = source.renderOrder
     mesh.frustumCulled = false
     root.add(mesh)

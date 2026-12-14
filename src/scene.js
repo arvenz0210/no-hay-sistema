@@ -220,6 +220,8 @@ export function createStudio(container, config = {}, onChange = () => {}, onEdit
     preserveDrawingBuffer: true,
   })
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2))
+  renderer.shadowMap.enabled = true
+  renderer.shadowMap.type = THREE.PCFShadowMap
   renderer.outputColorSpace = THREE.SRGBColorSpace
   renderer.toneMapping = THREE.ACESFilmicToneMapping
   renderer.toneMappingExposure = 1.04
@@ -346,6 +348,22 @@ export function createStudio(container, config = {}, onChange = () => {}, onEdit
     )
   }
   const key = new THREE.DirectionalLight(0xfff8ed, 2.4)
+  // A lifted lip casts onto the print beneath it as well as onto the wall.
+  paper.castShadow = true
+  paper.receiveShadow = backing.receiveShadow = field.receiveShadow = ink.receiveShadow = true
+  key.shadow.mapSize.set(2048, 2048)
+  Object.assign(key.shadow.camera, {
+    left: -3.2,
+    right: 3.2,
+    top: 3.2,
+    bottom: -3.2,
+    near: 0.5,
+    far: 14,
+  })
+  key.shadow.camera.updateProjectionMatrix()
+  key.shadow.normalBias = 0.0015
+  key.shadow.bias = -0.00012
+  key.shadow.radius = 3
   const intactGeometry = paper.geometry
   const fuzz = mesh(
     'Exposed torn fibers',
@@ -388,7 +406,8 @@ export function createStudio(container, config = {}, onChange = () => {}, onEdit
       torn?.fiberRefs || [],
       torn?.loops || [rim],
       previous,
-      initialPose
+      initialPose,
+      torn?.resolveContact
     )
   }
   function setHands(next) {
@@ -640,7 +659,9 @@ export function createStudio(container, config = {}, onChange = () => {}, onEdit
         oldFront = paper.geometry,
         oldCorners = torn?.corners
       const carryPose =
-        animateCut && previous ? (corners) => transferTearPose(oldFront, oldCorners, corners) : null
+        animateCut && previous
+          ? (corners) => transferTearPose(oldFront, oldCorners, corners, sheetTopology.materialUV)
+          : null
       membrane = null
       if (torn) torn.front.dispose()
       backing.geometry.dispose()
@@ -658,7 +679,7 @@ export function createStudio(container, config = {}, onChange = () => {}, onEdit
           for (const piece of topo.scraps) {
             if (oldScraps.has(piece.id)) continue
             const corners = []
-            const geometry = looseSurface(piece.triangles, point, corners)
+            const geometry = looseSurface(piece.triangles, point, corners, sheetTopology.materialUV)
             const scrap = fallingScrap(
               scene,
               notice,
@@ -722,6 +743,10 @@ export function createStudio(container, config = {}, onChange = () => {}, onEdit
       obj.visible = c.layers[name] !== false
     const a = THREE.MathUtils.degToRad(c.lightAngle)
     key.position.set(5.8 * Math.cos(a), 5.8 * Math.sin(a), 3.1)
+    key.castShadow = !!torn
+    key.target.position.copy(notice.position)
+    key.target.updateMatrixWorld()
+    key.position.add(notice.position)
     key.color.set('#fff').lerp(new THREE.Color('#ffcb8d'), c.lightWarmth * 0.007)
     daylight.intensity = 26 + c.lightStrength * 0.85
     daylight.position.set(4 * Math.cos(a), 4 * Math.sin(a), 4.3)
@@ -880,6 +905,7 @@ export function createStudio(container, config = {}, onChange = () => {}, onEdit
         o.material?.normalMap?.dispose()
         o.material?.dispose()
       })
+      key.shadow.dispose()
       env.dispose()
       paperTools.dispose()
       tearTool.dispose()

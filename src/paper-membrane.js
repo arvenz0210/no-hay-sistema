@@ -23,7 +23,17 @@ function relaxTearPose(pose) {
 
 // The fine print mesh is skinned to small connected patches. Two banks of a
 // slit may share a UV and still belong to different particles and constraints.
-export function paperMembrane(front, backing, fuzz, rim, fiberRefs, loops, previous, initialPose) {
+export function paperMembrane(
+  front,
+  backing,
+  fuzz,
+  rim,
+  fiberRefs,
+  loops,
+  previous,
+  initialPose,
+  resolveContact
+) {
   const position = front.attributes.position,
     uv = front.attributes.uv
   const base = position.array.slice(),
@@ -348,6 +358,7 @@ export function paperMembrane(front, backing, fuzz, rim, fiberRefs, loops, previ
         }
       }
     }
+    if (dt > 0) resolveContact?.(dest)
     if (relaxPose) for (let j = 2; j < dest.length; j += 3) dest[j] = Math.max(0.003, dest[j])
     for (let j = 0; j < dest.length; j++) back[j] = rear[j] + dest[j] - base[j]
     rim.forEach((id, i) => {
