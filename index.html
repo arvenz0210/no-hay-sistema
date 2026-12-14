@@ -12,12 +12,43 @@
   <body>
     <main aria-label="No hay sistema — interactive paper">
       <div id="paper"></div>
-      <button id="reset" type="button" disabled>
-        <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M3 12a9 9 0 1 1 2.64 6.36M3 4v8h8" />
-        </svg>
-        Reset
-      </button>
+      <div class="demo-controls">
+        <div class="music-control" role="group" aria-label="La Ventanita by Grupo Sombras">
+          <button id="play-music" type="button" aria-label="Play music" title="Play music">
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
+              <path class="play-icon" d="M4 2.2 13 8l-9 5.8z" />
+              <path class="pause-icon" d="M3.5 2.5h3v11h-3zm6 0h3v11h-3z" />
+            </svg>
+            <span>Play music</span>
+          </button>
+          <button id="mute-music" type="button" aria-label="Mute music" title="Mute music">
+            <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 9h4l5-4v14l-5-4H3z"/>
+              <path class="sound-waves" d="M16 9a5 5 0 0 1 0 6m3-9a9 9 0 0 1 0 12"/>
+              <path class="silent-mark" d="m16 9 5 6m0-6-5 6"/>
+            </svg>
+          </button>
+          <input id="music-volume" type="range" min="0" max="100" value="45" step="1" aria-label="Music volume" title="Music volume" />
+          <button id="show-video" type="button" aria-expanded="false" aria-controls="music-panel" aria-label="Show music video" title="Show music video">
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 9.5 4.5-4.5 4.5 4.5"/></svg>
+          </button>
+          <figure id="music-panel" hidden>
+            <video id="music-video" controls playsinline preload="metadata" width="720" height="720" src="/media/la-ventanita.mp4" poster="/media/la-ventanita-cover.jpg" aria-label="La Ventanita by Grupo Sombras"></video>
+            <figcaption>
+              <a href="https://www.youtube.com/watch?v=KR1Yx8s0INY" target="_blank" rel="noopener noreferrer" aria-label="La Ventanita by Grupo Sombras on YouTube">
+                <strong>La Ventanita</strong><span>Grupo Sombras</span>
+              </a>
+              <span class="media-error" role="status" hidden>Playback unavailable. Open the track on YouTube.</span>
+            </figcaption>
+          </figure>
+        </div>
+        <button id="reset" type="button" disabled>
+          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12a9 9 0 1 1 2.64 6.36M3 4v8h8" />
+          </svg>
+          Reset
+        </button>
+      </div>
       <p id="status" role="status">Loading paper…</p>
     </main>
     <script type="module" src="/src/demo.js"></script>

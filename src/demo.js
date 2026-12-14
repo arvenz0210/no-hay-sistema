@@ -1,3 +1,4 @@
+import './music-player.js'
 import { createStudio } from './scene.js'
 
 const paper = document.querySelector('#paper')
