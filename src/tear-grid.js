@@ -163,12 +163,18 @@ export function pullLoad(contacts) {
     stretch = Math.hypot(rx + dx, ry + dy, dz) - span
     const setback = Math.min(24, span * 0.47)
     center = [u - ((rx / span) * setback) / 297, v - ((ry / span) * setback) / 210]
+    // With little lateral travel, the wider bank of paper biases the crack
+    // toward the grip. The measured extension still controls how far it opens.
+    rx += (u - 0.5) * 297 * 0.22 * (1 - gripSlide)
   }
   const length = Math.hypot(rx, ry)
+  const grainAngle = b ? 0 : 0.11 + 0.035 * Math.sin(5 * u + 4 * v)
+  const cos = Math.cos(grainAngle),
+    sin = Math.sin(grainAngle)
   return {
     stretch: Math.max(0, stretch),
     center,
-    tangent: [-ry / length, rx / length],
+    tangent: [(-ry * cos - rx * sin) / length, (rx * cos - ry * sin) / length],
     grip: b ? null : a.uv,
   }
 }
@@ -199,11 +205,12 @@ export function materialFace(u, v) {
 
 // Follow the fibers across the tensile axis. The cursor never supplies a crack
 // destination. Existing free boundaries and opened notches arrest or seed a rip.
-export function fractureRoute(load, topology) {
+export function fractureRoute(load, topology, activeTip) {
   const { uv, neighbors, halfEdges, opposite, bonded } = paperLattice()
   const [tx, ty] = load.tangent
-  let cx = load.center[0],
-    cy = Math.min(load.center[1], tearLimitV(cx) - 1 / rows)
+  const origin = activeTip === undefined ? load.center : uv[activeTip]
+  let cx = origin[0],
+    cy = Math.min(origin[1], tearLimitV(cx) - 1 / rows)
   let f = materialFace(cx, cy)
   // On a second pull the projected stress center can be in the missing scrap.
   // Seed the remaining sheet at the material the finger actually picked up.
@@ -224,6 +231,7 @@ export function fractureRoute(load, topology) {
   let bestTip = Infinity,
     continuation = 0
   for (const [id, behind] of topology.tips) {
+    if (activeTip !== undefined && id !== activeTip) continue
     const [u, v] = uv[id],
       [x, y] = uv[behind]
     const dx = (u - x) * 297,
@@ -240,6 +248,7 @@ export function fractureRoute(load, topology) {
     }
   }
   const used = new Set([seed])
+  const phase = 7 * cx + 3 * cy
   function branch(sign) {
     const path = [seed]
     while (path.length < columns + rows) {
@@ -269,7 +278,10 @@ export function fractureRoute(load, topology) {
         const sx = (uv[n][0] - cx) * 297,
           sy = (uv[n][1] - cy) * 210
         const t = sx * tx + sy * ty
-        const grain = 2.8 * Math.sin(t / 18 + cx * 9) + 1.7 * Math.sin(t / 8.3)
+        const grain =
+          5.2 * (Math.sin(t / 39 + phase) - Math.sin(phase)) +
+          2.4 * Math.sin(t / 16) +
+          1.2 * Math.sin(t / 7.5)
         const cost = alongTape
           ? Math.abs((uv[n][1] - tearLimitV(uv[n][0]) + 1 / rows) * 210)
           : Math.abs(sy * tx - sx * ty - grain)
@@ -287,6 +299,7 @@ export function fractureRoute(load, topology) {
     return path
   }
   if (continuation) return branch(continuation)
+  if (activeTip !== undefined) return []
   const left = branch(-1),
     right = branch(1)
   const reachesLeft = topology.boundary.has(left.at(-1))
@@ -304,4 +317,14 @@ export function drivenBondCount(stretch, resistance, routeLength) {
     Math.max(0, routeLength - 1),
     Math.max(0, Math.floor((stretch - pullYield(resistance)) * (3.9 - resistance * 0.011)))
   )
+}
+
+export function steerFracture(load, topology, base, route, opened) {
+  const onward = fractureRoute(load, topology, route[opened])
+  if (onward.length < 2 || !topology.boundary.has(onward.at(-1))) return route
+  const turned = route.slice(0, opened).concat(onward)
+  // The finger supplies tension to its own flap. A proposed turn which sheds
+  // the opposite bank would leave the held paper stretched against the tape.
+  if (load.grip && fracture([...base, turned]).retained[materialFace(...load.grip)]) return route
+  return turned
 }

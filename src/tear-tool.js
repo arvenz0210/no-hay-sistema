@@ -1,6 +1,13 @@
 import * as THREE from 'three'
 import { sheetHeight, sheetWidth, tapeY, tearLimitV } from './tape-contact.js'
-import { pullLoad, pullYield, fractureRoute, drivenBondCount, materialFace } from './tear-grid.js'
+import {
+  pullLoad,
+  pullYield,
+  fractureRoute,
+  steerFracture,
+  drivenBondCount,
+  materialFace,
+} from './tear-grid.js'
 
 export function attachTearTool({
   container,
@@ -27,6 +34,8 @@ export function attachTearTool({
     original = null,
     base = null,
     route = null,
+    heading = null,
+    lastTurn = 0,
     opened = 0,
     exhausted = false,
     pending = 0
@@ -39,6 +48,8 @@ export function attachTearTool({
   function restartLoad() {
     base = settings().tears
     route = null
+    heading = null
+    lastTurn = 0
     opened = 0
     exhausted = false
   }
@@ -119,7 +130,25 @@ export function attachTearTool({
     const load = pullLoad(contacts.filter((g) => !g.scrap))
     const resistance = settings().tearResistance
     if (!load || load.stretch <= pullYield(resistance)) return
-    if (!route || route.length < 2) route = fractureRoute(load, topology())
+    if (!route || route.length < 2) {
+      route = fractureRoute(load, topology())
+      heading = load.tangent
+    }
+    // Only the unopened fibers respond to a change in the pull angle.
+    // A few bonds between turns keep small fingertip jitters off the crack.
+    const alignment = heading[0] * load.tangent[0] + heading[1] * load.tangent[1]
+    if (
+      opened - lastTurn >= 6 &&
+      Math.abs(alignment) < 0.94 &&
+      drivenBondCount(load.stretch, resistance, route.length) > opened
+    ) {
+      const turned = steerFracture(load, topology(), base, route, opened)
+      if (turned !== route) {
+        route = turned
+        heading = load.tangent
+      }
+      lastTurn = opened
+    }
     const bonds = drivenBondCount(load.stretch, resistance, route.length)
     if (bonds <= opened) return
     opened = bonds

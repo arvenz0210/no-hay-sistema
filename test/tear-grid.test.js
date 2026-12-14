@@ -7,6 +7,7 @@ import {
   pullYield,
   pullLoad,
   fractureRoute,
+  steerFracture,
   drivenBondCount,
   materialFace,
   validateTears,
@@ -28,13 +29,26 @@ test('a central material grip tears across the tension and keeps the upper strip
   const route = fractureRoute(load, fracture([]))
   const uv = paperLattice().uv
   assert(Math.abs(uv[route[0]][0] - uv[route.at(-1)][0]) > 0.95)
-  assert(Math.abs(uv[route[0]][1] - uv[route.at(-1)][1]) < 0.04)
+  const rise = Math.abs(uv[route[0]][1] - uv[route.at(-1)][1])
+  assert(rise > 0.06 && rise < 0.24, 'a central downward pull follows a shallow grain angle')
   assert.equal(drivenBondCount(load.stretch, 43, route.length), route.length - 1)
   const state = fracture([route])
   assert.equal(state.scraps.length, 1)
   assert(state.scraps[0].triangles.includes(materialFace(0.5, 0.45)))
   assert(state.retained[materialFace(0.5, 0.9)])
   assert.deepEqual(validateTears(JSON.parse(JSON.stringify([route]))), [route])
+})
+test('turning a loaded grip bends the unopened portion and keeps the held flap releasable', () => {
+  const grip = (dx, dy) => pullLoad([contact(0.54, 0.41, dx, dy, 11)])
+  const route = fractureRoute(grip(0.6, -20), fracture([]))
+  const prefix = route.slice(0, 32)
+  const topology = fracture([prefix])
+  const turned = steerFracture(grip(-20, -47), topology, [], route, prefix.length - 1)
+  assert.deepEqual(turned.slice(0, prefix.length), prefix)
+  const uv = paperLattice().uv
+  assert(Math.abs(uv[turned.at(-1)][1] - uv[route.at(-1)][1]) > 0.15)
+  assert.equal(fracture([turned]).retained[materialFace(0.54, 0.41)], 0)
+  assert.equal(steerFracture(grip(16, -47), topology, [], route, prefix.length - 1), route)
 })
 test('a sustained diagonal pull unzips the tape edge and detaches the held bank', () => {
   for (const [u, v, dx] of [
