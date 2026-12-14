@@ -1,25 +1,48 @@
 import { Vector3 } from 'three'
+import { paperFreedom } from './tape-contact.js'
+
+// Keep the departing mesh's fine folds while the new solver takes over.
+// Decay only the initial shape difference, so a held point can still move.
+function relaxTearPose(pose) {
+  if (!pose) return null
+  let initialized = false,
+    age = 0
+  return (positions, dt) => {
+    if (age >= 0.2) return
+    if (!initialized) {
+      for (let i = 0; i < pose.length; i++) pose[i] -= positions[i]
+      initialized = true
+    }
+    age += dt
+    const t = Math.min(1, age / 0.2)
+    const weight = 1 - t * t * (3 - 2 * t)
+    for (let i = 0; i < pose.length; i++) positions[i] += weight * pose[i]
+  }
+}
 
 // The fine print mesh is skinned to small connected patches. Two banks of a
 // slit may share a UV and still belong to different particles and constraints.
-export function paperMembrane(front, backing, fuzz, rim, fiberRefs, loops, previous) {
+export function paperMembrane(front, backing, fuzz, rim, fiberRefs, loops, previous, initialPose) {
   const position = front.attributes.position,
     uv = front.attributes.uv
   const base = position.array.slice(),
     rear = backing.attributes.position.array.slice()
   const pulp = fuzz.attributes.position?.array.slice()
+  const relaxPose = relaxTearPose(initialPose)
   const count = position.count,
     indices = front.index.array
   const parent = Int32Array.from({ length: count }, (_, i) => i)
   const cols = 25,
     rows = 18,
-    bins = new Uint16Array(count)
+    bins = new Uint16Array(count),
+    freedom = new Float32Array(count)
   const bucket = (u, v) =>
     Math.max(0, Math.min(cols - 1, Math.floor(u * cols))) +
     cols * Math.max(0, Math.min(rows - 1, Math.floor(v * rows)))
   const lookup = Array.from({ length: cols * rows }, () => [])
   for (let i = 0; i < count; i++) {
     bins[i] = bucket(uv.getX(i), uv.getY(i))
+    freedom[i] = paperFreedom(uv.getX(i), uv.getY(i))
     lookup[bins[i]].push(i)
   }
   function root(i) {
@@ -62,6 +85,11 @@ export function paperMembrane(front, backing, fuzz, rim, fiberRefs, loops, previ
     node.rest.x += base[3 * i]
     node.rest.y += base[3 * i + 1]
     node.rest.z += base[3 * i + 2]
+    if (initialPose) {
+      node.p.x += initialPose[3 * i]
+      node.p.y += initialPose[3 * i + 1]
+      node.p.z += initialPose[3 * i + 2]
+    }
     node.u += uv.getX(i)
     node.v += uv.getY(i)
     node.count++
@@ -70,9 +98,12 @@ export function paperMembrane(front, backing, fuzz, rim, fiberRefs, loops, previ
     n.rest.multiplyScalar(1 / n.count)
     n.u /= n.count
     n.v /= n.count
-    n.free = n.v < 0.808 ? 1 : 0
-    n.p.copy(n.rest)
-    if (previous && n.free) n.p.add(previous.offset(n.u, n.v))
+    n.free = paperFreedom(n.u, n.v) > 0 ? 1 : 0
+    if (initialPose && n.free) n.p.multiplyScalar(1 / n.count)
+    else {
+      n.p.copy(n.rest)
+      if (previous && n.free) n.p.add(previous.offset(n.u, n.v))
+    }
     n.prev.copy(n.p)
   }
   eachEdge((i, j) => {
@@ -189,14 +220,14 @@ export function paperMembrane(front, backing, fuzz, rim, fiberRefs, loops, previ
       out.y += (n.p.y - n.rest.y) * w
       out.z += (n.p.z - n.rest.z) * w
     }
-    return out
+    return out.multiplyScalar(freedom[i])
   }
   let holds = [],
     elapsed = 0,
     awake = !!previous
   function grab(contacts) {
     holds = contacts
-      .filter((g) => g.uv[1] < 0.811)
+      .filter((g) => paperFreedom(...g.uv) > 0)
       .map((g) => ({ g, i: nearest(...g.uv) }))
       .filter((h) => h.i >= 0)
     elapsed = 0
@@ -235,7 +266,7 @@ export function paperMembrane(front, backing, fuzz, rim, fiberRefs, loops, previ
       for (const n of nodes) n.p.z = Math.max(n.rest.z * 0.3, n.p.z)
     }
   }
-  function skin() {
+  function skin(dt) {
     const dest = position.array,
       back = backing.attributes.position.array
     for (let i = 0; i < count; i++) {
@@ -244,8 +275,10 @@ export function paperMembrane(front, backing, fuzz, rim, fiberRefs, loops, previ
       dest[j] = base[j] + delta.x
       dest[j + 1] = base[j + 1] + delta.y
       dest[j + 2] = Math.max(0.003, base[j + 2] + delta.z)
-      for (let k = 0; k < 3; k++) back[j + k] = rear[j + k] + dest[j + k] - base[j + k]
     }
+    relaxPose?.(dest, dt)
+    if (relaxPose) for (let j = 2; j < dest.length; j += 3) dest[j] = Math.max(0.003, dest[j])
+    for (let j = 0; j < dest.length; j++) back[j] = rear[j] + dest[j] - base[j]
     rim.forEach((id, i) => {
       for (let k = 0; k < 3; k++)
         back[3 * (count + i) + k] =
@@ -289,11 +322,11 @@ export function paperMembrane(front, backing, fuzz, rim, fiberRefs, loops, previ
             n.p.copy(n.rest)
             n.prev.copy(n.rest)
           }
-      } else {
+      } else if (dt > 0) {
         const steps = Math.max(1, Math.ceil(dt * 90))
         for (let i = 0; i < steps; i++) solve(dt / steps)
       }
-      skin()
+      skin(dt)
       return true
     },
     get awake() {

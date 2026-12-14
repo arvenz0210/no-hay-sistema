@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { paperFreedom } from './tape-contact.js'
 import { paperLattice, nextCorner, bondKey } from './tear-grid.js'
 
 function makeGeometry(positions, uv, indices) {
@@ -11,7 +12,49 @@ function makeGeometry(positions, uv, indices) {
   return geo
 }
 
-export function looseSurface(triangles, point) {
+// Across a growing tear, two vertices may have the same UV on opposite lips.
+// The triangle corner identifies which piece of printed paper to carry forward.
+export function transferTearPose(front, oldCorners, vertexCorners) {
+  const position = front.attributes.position.array
+  const pose = new Float32Array(vertexCorners.length * 3)
+  if (oldCorners) {
+    for (let i = 0; i < vertexCorners.length; i++) {
+      const j = 3 * oldCorners[vertexCorners[i]]
+      pose[3 * i] = position[j]
+      pose[3 * i + 1] = position[j + 1]
+      pose[3 * i + 2] = position[j + 2]
+    }
+    return pose
+  }
+  // The first cut changes the intact plane to the irregular fiber grid.
+  // Interpolate each new vertex on the old rendered triangle.
+  const { uv, faces } = paperLattice()
+  const { widthSegments: cols, heightSegments: rows } = front.parameters
+  for (let i = 0; i < vertexCorners.length; i++) {
+    const [u, v] = uv[faces[vertexCorners[i]]]
+    const x = u * cols,
+      y = (1 - v) * rows
+    const col = Math.min(cols - 1, Math.floor(x)),
+      row = Math.min(rows - 1, Math.floor(y))
+    const s = x - col,
+      t = y - row,
+      a = row * (cols + 1) + col
+    const b = a + cols + 1,
+      d = a + 1,
+      c = b + 1
+    for (let k = 0; k < 3; k++) {
+      pose[3 * i + k] =
+        s + t <= 1
+          ? (1 - s - t) * position[3 * a + k] + s * position[3 * d + k] + t * position[3 * b + k]
+          : (s + t - 1) * position[3 * c + k] +
+            (1 - t) * position[3 * d + k] +
+            (1 - s) * position[3 * b + k]
+    }
+  }
+  return pose
+}
+
+export function looseSurface(triangles, point, vertexCorners) {
   const { faces, uv } = paperLattice(),
     keys = new Map(),
     xyz = [],
@@ -22,6 +65,7 @@ export function looseSurface(triangles, point) {
       const id = faces[3 * f + j]
       if (!keys.has(id)) {
         keys.set(id, keys.size)
+        vertexCorners?.push(3 * f + j)
         tex.push(...uv[id])
         xyz.push(...point(...uv[id]))
       }
@@ -34,6 +78,7 @@ export function tornSheet(topology, point, thickness) {
   const { faces, uv, opposite } = paperLattice()
   const { blocked, retained, broken } = topology
   const corners = new Int32Array(faces.length).fill(-1),
+    vertexCorners = [],
     source = [],
     indices = [],
     tex = []
@@ -48,6 +93,7 @@ export function tornSheet(topology, point, thickness) {
         pending = [h]
       corners[h] = id
       const uvId = faces[h]
+      vertexCorners.push(h)
       source.push(uvId)
       tex.push(...uv[uvId])
       xyz.push(...point(...uv[uvId]))
@@ -131,7 +177,10 @@ export function tornSheet(topology, point, thickness) {
       for (let d = 0; d < 3; d++) offsets[3 * n + d] = offsets[3 * i + d] * 0.74
     }
   }
-  for (const i of seeds) for (let d = 0; d < 3; d++) xyz[3 * i + d] += offsets[3 * i + d]
+  for (const i of seeds) {
+    const freedom = paperFreedom(tex[2 * i], tex[2 * i + 1])
+    for (let d = 0; d < 3; d++) xyz[3 * i + d] += freedom * offsets[3 * i + d]
+  }
   const front = makeGeometry(xyz, tex, indices)
   const back = [],
     backIndices = []
@@ -209,5 +258,16 @@ export function tornSheet(topology, point, thickness) {
     }
     return [xyz[3 * nearest], xyz[3 * nearest + 1], xyz[3 * nearest + 2]]
   }
-  return { front, reverse, fuzz, outlines, loops, rim, fiberRefs, boundaryPoint }
+  return {
+    front,
+    reverse,
+    fuzz,
+    outlines,
+    loops,
+    rim,
+    fiberRefs,
+    boundaryPoint,
+    corners,
+    vertexCorners,
+  }
 }

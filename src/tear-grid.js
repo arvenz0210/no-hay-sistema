@@ -1,3 +1,5 @@
+import { paperFreedom, tearLimitV } from './tape-contact.js'
+
 // Vertex ids are part of the on-disk project format. The lattice is deterministic.
 const columns = 104,
   rows = 74
@@ -46,7 +48,8 @@ export function paperLattice() {
       opposite[other] = h
     }
   }
-  cached = { uv, faces, neighbors, opposite, halfEdges }
+  const bonded = Uint8Array.from(uv, ([u, v]) => paperFreedom(u, v) === 0)
+  cached = { uv, faces, neighbors, opposite, halfEdges, bonded }
   return cached
 }
 
@@ -74,7 +77,7 @@ export function validateTears(value) {
 // a broken bond is removed even when both faces belong to the same flap.
 export function fracture(paths) {
   const grid = paperLattice(),
-    { faces, opposite, uv } = grid
+    { faces, opposite, uv, bonded } = grid
   const broken = new Map()
   for (const path of paths)
     for (let i = 1; i < path.length; i++) broken.set(bondKey(path[i - 1], path[i]), path[i - 1])
@@ -96,7 +99,7 @@ export function fracture(paths) {
     for (let i = 0; i < group.length; i++) {
       for (let j = 0; j < 3; j++) {
         const h = 3 * group[i] + j
-        if (uv[faces[h]][1] > 0.82) mounted = true
+        if (bonded[faces[h]]) mounted = true
         const other = opposite[h]
         if (other < 0 || blocked[h]) continue
         const f = Math.floor(other / 3)
@@ -125,7 +128,7 @@ export function fracture(paths) {
       [path.at(-1), path.at(-1 - reach)],
     ]) {
       const [u, v] = uv[tip]
-      if (!boundary.has(tip) || u === 0 || u === 1 || v === 0 || v > 0.79) continue
+      if (!boundary.has(tip) || u === 0 || u === 1 || v === 0 || bonded[tip]) continue
       const degree = grid.neighbors[tip].filter((id) => broken.has(bondKey(id, tip))).length
       if (degree === 1) tips.push([tip, behind])
     }
@@ -149,7 +152,7 @@ export function pullLoad(contacts) {
     stretch = Math.hypot(rx + dx - b.travel[0], ry + dy - b.travel[1], dz - b.travel[2]) - span
     center = [(u + b.uv[0]) / 2, (v + b.uv[1]) / 2]
   } else {
-    if (v >= 0.81) return null
+    if (paperFreedom(u, v) === 0) return null
     // The tape distributes lateral traction along its width. Pushing toward it
     // takes up slack and folds the sheet before it can develop tensile load.
     const gripSlide = Math.min(1, Math.abs(dx) / 20)
@@ -192,18 +195,21 @@ export function materialFace(u, v) {
 // Follow the fibers across the tensile axis. The cursor never supplies a crack
 // destination. Existing free boundaries and opened notches arrest or seed a rip.
 export function fractureRoute(load, topology) {
-  const { uv, neighbors, halfEdges, opposite } = paperLattice()
-  const [cx, cy] = load.center,
+  const { uv, neighbors, halfEdges, opposite, bonded } = paperLattice()
+  const cx = load.center[0],
+    cy = Math.min(load.center[1], tearLimitV(cx) - 1 / rows),
     [tx, ty] = load.tangent
-  const f = materialFace(cx, Math.min(0.79, cy))
+  const f = materialFace(cx, cy)
   if (f < 0 || !topology.retained[f]) return []
   let seed = paperLattice()
     .faces.slice(3 * f, 3 * f + 3)
+    .filter((id) => !bonded[id])
     .sort(
       (a, b) =>
         Math.hypot((uv[a][0] - cx) * 297, (uv[a][1] - cy) * 210) -
         Math.hypot((uv[b][0] - cx) * 297, (uv[b][1] - cy) * 210)
     )[0]
+  if (seed === undefined) return []
   let bestTip = Infinity,
     continuation = 0
   for (const [id, behind] of topology.tips) {
@@ -231,7 +237,7 @@ export function fractureRoute(load, topology) {
       let best = -1,
         high = -Infinity
       for (const n of neighbors[id]) {
-        if (used.has(n) || uv[n][1] > 0.804) continue
+        if (used.has(n) || bonded[n]) continue
         const key = bondKey(id, n),
           h = halfEdges.get(key),
           other = opposite[h]

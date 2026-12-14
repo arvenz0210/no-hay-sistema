@@ -106,18 +106,30 @@ function movingShadow(geometry, settings, root) {
 // A small position-based cloth cage drives the higher-resolution torn mesh.
 // Stretch, shear, and longer bending links preserve paper stiffness; normal
 // air drag, gravity, and collision with the wall govern the released scrap.
-export function fallingScrap(scene, notice, geometry, layers, settings, initialOffset) {
+export function fallingScrap(
+  scene,
+  notice,
+  geometry,
+  layers,
+  settings,
+  initialOffset,
+  initialPose
+) {
   geometry.computeBoundingBox()
   const { min, max } = geometry.boundingBox,
     base = geometry.attributes.position.array.slice()
+  const carry = new THREE.Vector3()
+  let firstGrip = null,
+    gripOrigin = null,
+    separationAge = 0
+  const settleTime = 0.48
   const root = new THREE.Group()
   root.position.copy(notice.position)
   root.quaternion.copy(notice.quaternion)
   scene.add(root)
-  for (const [source, bias] of layers) {
+  for (const source of layers) {
     if (!source.visible) continue
     const mesh = new THREE.Mesh(geometry, source.material)
-    mesh.position.z = bias
     mesh.renderOrder = source.renderOrder
     mesh.frustumCulled = false
     root.add(mesh)
@@ -196,7 +208,8 @@ export function fallingScrap(scene, notice, geometry, layers, settings, initialO
       edgeDrag = free ? 2 : 0.055
     // At this framing, an unconstrained A4 sheet should drift its own height
     // in about two seconds. Keep the full gravitational load on a held sheet.
-    const gravityStep = dt * dt * (free ? 0.045 : 1)
+    const load = initialPose ? THREE.MathUtils.smoothstep(separationAge, 0, settleTime) : 1
+    const gravityStep = dt * dt * (free ? 0.045 : 0.045 + 0.955 * load)
     if (free) flightTime += dt
     const phase = initialPhase + flightTime * flutterRate
     const sway = Math.sin(phase),
@@ -249,6 +262,11 @@ export function fallingScrap(scene, notice, geometry, layers, settings, initialO
   }
   return {
     hold(target, material = target, id = 0) {
+      if (initialPose && !gripOrigin) {
+        firstGrip = id
+        gripOrigin = target.clone().sub(carry)
+      }
+      if (id === firstGrip && initialPose) carry.subVectors(target, gripOrigin)
       let grip = grips.get(id)
       if (!grip) {
         const u = THREE.MathUtils.clamp((material.x - min.x) / w, 0, 1) * (n - 1),
@@ -277,7 +295,12 @@ export function fallingScrap(scene, notice, geometry, layers, settings, initialO
       flightTime = outOfViewTime = 0
     },
     release(id = 0) {
-      if (!grips.delete(id) || grips.size) return
+      if (!grips.delete(id)) return
+      if (id === firstGrip) {
+        firstGrip = null
+        gripOrigin = null
+      }
+      if (grips.size) return
       retired = !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches
       // Retain the direction of the handoff but soften the last frame's
       // constraint impulse, which can otherwise launch a light scrap.
@@ -291,6 +314,9 @@ export function fallingScrap(scene, notice, geometry, layers, settings, initialO
     },
     advance(elapsed, camera) {
       if (retired) return false
+      separationAge += elapsed
+      const blend = THREE.MathUtils.smoothstep(separationAge, 0, settleTime)
+      if (blend === 1) initialPose = null
       accumulator += Math.min(0.06, elapsed)
       while (accumulator >= dt) {
         step()
@@ -307,6 +333,12 @@ export function fallingScrap(scene, notice, geometry, layers, settings, initialO
         add(a + 1, u * (1 - v))
         add(a + n, (1 - u) * v)
         add(a + n + 1, u * v)
+        if (initialPose) {
+          // Advect the last attached pose with the grip while the loose sheet
+          // takes its weight. Both solvers drive a single printed surface.
+          velocity.fromArray(initialPose, 3 * i).add(carry)
+          delta.lerp(velocity, 1 - blend)
+        }
         geometry.attributes.position.setXYZ(i, delta.x, delta.y, Math.max(0.003, delta.z))
       }
       geometry.attributes.position.needsUpdate = true

@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { tapeY, sheetHeight, sheetWidth } from '../src/tape-contact.js'
 import {
   paperLattice,
   fracture,
@@ -12,6 +13,16 @@ import {
 } from '../src/tear-grid.js'
 
 const contact = (u, v, dx, dy, dz = 0) => ({ uv: [u, v], travel: [dx, dy, dz] })
+test('a tear approaching the adhesive follows the exposed paper', () => {
+  const route = fractureRoute({ center: [0.80, 0.81], tangent: [1, -0.22] }, fracture([]))
+  assert(route.length > 10)
+  const { uv } = paperLattice()
+  for (const vertex of route) {
+    const [u, v] = uv[vertex]
+    assert((v - 0.5) * sheetHeight < tapeY((u - 0.5) * sheetWidth, 0))
+  }
+})
+
 test('a central material grip tears across the tension and keeps the upper strip attached', () => {
   const load = pullLoad([contact(0.5, 0.45, 0, -82, 12)])
   const route = fractureRoute(load, fracture([]))

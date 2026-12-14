@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { paperFreedom } from './tape-contact.js'
 import { pullLoad, pullYield, fractureRoute, drivenBondCount, materialFace } from './tear-grid.js'
 
 export function attachTearTool({
@@ -50,6 +51,7 @@ export function attachTearTool({
     const hand = {
       id,
       uv,
+      freedom: paperFreedom(...uv),
       face: materialFace(...uv),
       rest,
       origin,
@@ -82,11 +84,11 @@ export function attachTearTool({
     if (!ray.ray.intersectPlane(plane, intersection)) return
     notice.worldToLocal(intersection)
     const slide = Math.hypot(intersection.x - hand.origin.x, intersection.y - hand.origin.y)
-    const lift = hand.uv[1] >= 0.811 ? 0 : 0.036 + 0.42 * (1 - Math.exp(-1.55 * slide))
+    const lift = 0.036 + 0.42 * (1 - Math.exp(-1.55 * slide))
     plane.constant = -(hand.origin.z + lift)
     if (!ray.ray.intersectPlane(plane, intersection)) return
     hand.target.copy(notice.worldToLocal(intersection))
-    if (hand.uv[1] >= 0.811) hand.target.copy(hand.origin)
+    hand.target.lerp(hand.origin, 1 - hand.freedom)
     hand.travel = [
       (hand.target.x - hand.rest.x) * mm,
       (hand.target.y - hand.rest.y) * mm,

@@ -14,14 +14,13 @@ import { defaults } from './settings.js'
 import { attachPaperTools } from './paper-tools.js'
 import { attachTearTool } from './tear-tool.js'
 import { fracture } from './tear-grid.js'
-import { tornSheet, looseSurface } from './torn-paper.js'
+import { tornSheet, looseSurface, transferTearPose } from './torn-paper.js'
 import { paperMembrane } from './paper-membrane.js'
 import { fallingScrap } from './paper-flight.js'
 import { projectShadow } from './paper-shadow.js'
+import { sheetHeight as H, sheetWidth as W, tapeY } from './tape-contact.js'
 
-const W = 4.3,
-  H = 3.04,
-  half = W / 2,
+const half = W / 2,
   top = H / 2
 // Enough wall coverage for the furthest penumbra at maximum curl and source size.
 const shadowPadding = 1.05
@@ -84,13 +83,7 @@ const tucks = Array.from({ length: 16 }, (_, i) => ({
 }))
 function tapePoint(u, v, c) {
   const x = -2.85 + u * 5.05 + 0.019 * Math.sin(v * 7.1) * (u < 0.015 || u > 0.985 ? 1 : 0)
-  const edgeRipple = 0.014 * Math.sin(3.3 * x + 0.7) + 0.009 * Math.sin(9.7 * x)
-  const y =
-    0.86 +
-    0.83 * v +
-    edgeRipple * Math.pow(Math.abs(2 * v - 1), 3) +
-    0.007 * x +
-    0.028 * Math.exp(-((x - 1.53) ** 2) / 0.07) * v
+  const y = tapeY(x, v)
   const p = paperPoint(
     THREE.MathUtils.clamp(x / W + 0.5, 0, 1),
     THREE.MathUtils.clamp(y / H + 0.5, 0, 1),
@@ -288,31 +281,36 @@ export function createStudio(container, config = {}, onChange = () => {}, onEdit
   const backing = mesh(
     'Paper cut edge and reverse',
     new THREE.BufferGeometry(),
-    new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.96 })
+    new THREE.MeshStandardMaterial({ roughness: 0.96 })
   )
+  // Print follows the exact sheet surface through folds. A one-unit depth
+  // bias keeps the print visible even at grazing angles.
+  const printSurface = {
+    side: THREE.DoubleSide,
+    forceSinglePass: true,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetUnits: -1,
+  }
   const field = mesh(
     'Copier transfer',
     paper.geometry,
     new THREE.MeshStandardMaterial({
+      ...printSurface,
       map: copierField(),
       roughness: 0.88,
-      transparent: true,
-      depthWrite: false,
     })
   )
-  field.position.z = 0.00065
   field.renderOrder = 1
   const ink = mesh(
     'Printed lettering',
     paper.geometry,
     new THREE.MeshStandardMaterial({
+      ...printSurface,
       roughness: 0.89,
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
     })
   )
-  ink.position.z = 0.0014
   ink.renderOrder = 2
   const tape = mesh(
     'Clear packing tape',
@@ -379,7 +377,7 @@ export function createStudio(container, config = {}, onChange = () => {}, onEdit
     lastShadow = 0,
     lastFrame = performance.now()
   const scraps = []
-  function makeMembrane(previous) {
+  function makeMembrane(previous, initialPose) {
     const rim = torn?.rim || backing.geometry.userData.rim
     return paperMembrane(
       paper.geometry,
@@ -388,7 +386,8 @@ export function createStudio(container, config = {}, onChange = () => {}, onEdit
       rim,
       torn?.fiberRefs || [],
       torn?.loops || [rim],
-      previous
+      previous,
+      initialPose
     )
   }
   function setHands(next) {
@@ -618,7 +617,11 @@ export function createStudio(container, config = {}, onChange = () => {}, onEdit
         sheetTopology = c.tears.length ? fracture(c.tears) : null
         if (!animateCut) clearScraps()
       }
-      const previous = membrane
+      const previous = membrane,
+        oldFront = paper.geometry,
+        oldCorners = torn?.corners
+      const carryPose =
+        animateCut && previous ? (corners) => transferTearPose(oldFront, oldCorners, corners) : null
       membrane = null
       if (torn) torn.front.dispose()
       backing.geometry.dispose()
@@ -635,18 +638,16 @@ export function createStudio(container, config = {}, onChange = () => {}, onEdit
         ) {
           for (const piece of topo.scraps) {
             if (oldScraps.has(piece.id)) continue
-            const geometry = looseSurface(piece.triangles, point)
+            const corners = []
+            const geometry = looseSurface(piece.triangles, point, corners)
             const scrap = fallingScrap(
               scene,
               notice,
               geometry,
-              [
-                [paper, 0],
-                [field, 0.00065],
-                [ink, 0.0014],
-              ],
+              [paper, field, ink],
               c,
-              previous ? (x, y) => previous.offset(x / W + 0.5, y / H + 0.5) : null
+              previous ? (x, y) => previous.offset(x / W + 0.5, y / H + 0.5) : null,
+              carryPose?.(corners)
             )
             scraps.push(scrap)
             for (const g of hands)
@@ -656,7 +657,6 @@ export function createStudio(container, config = {}, onChange = () => {}, onEdit
               }
             scrap.advance(0)
           }
-          lastFrame = performance.now()
         }
       } else {
         torn = null
@@ -666,7 +666,7 @@ export function createStudio(container, config = {}, onChange = () => {}, onEdit
         updateGeometry(paper, paperPoint, c)
       }
       if (previous || hands.length) {
-        membrane = makeMembrane(previous)
+        membrane = makeMembrane(previous, torn && carryPose?.(torn.vertexCorners))
         membrane.grab(hands.filter((g) => !g.scrap))
         membrane.step(0)
       }
